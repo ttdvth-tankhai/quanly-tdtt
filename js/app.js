@@ -425,7 +425,7 @@ export function renderApp() {
 // ==============================================================================
 // 7. KHỞI CHẠY HỆ THỐNG & ĐỒNG BỘ NỀN (LIFECYCLE INITIALIZATION)
 // ==============================================================================
-document.addEventListener('DOMContentLoaded', () => {
+export function bootApp() {
   try {
     const params = new URLSearchParams(window.location.search);
     const qTab = params.get('tab');
@@ -441,13 +441,19 @@ document.addEventListener('DOMContentLoaded', () => {
   } catch (e) {}
 
   initTheme();
-  window.renderApp();
+  renderApp();
 
   // Tự động kiểm tra và đồng bộ dữ liệu mới nhất từ Google Drive ngay khi tải trang
   setTimeout(() => {
     if (state.apiUrl) pullFromGoogleSheet(true);
   }, 600);
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', bootApp);
+} else {
+  bootApp();
+}
 
 // Phím tắt nhanh cho cán bộ (Enterprise Shortcuts)
 document.addEventListener('keydown', (e) => {

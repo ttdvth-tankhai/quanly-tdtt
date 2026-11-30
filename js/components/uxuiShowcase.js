@@ -7,7 +7,7 @@ import { switchTab } from './sidebar.js';
 import { openQrShareModal } from './qrShare.js';
 import { openPinVerifyModal } from './pinVerify.js';
 import { openPlanScannerModal } from './planScanner.js';
-import { openRestoreDataModal } from './backupService.js';
+import { openRestoreDataModal } from '../services/backupService.js';
 import { openCommandPalette } from './commandPalette.js';
 import { openFullscreenMenu } from './fullscreenMenu.js';
 import { triggerSafeDelete } from '../utils/undoToast.js';
