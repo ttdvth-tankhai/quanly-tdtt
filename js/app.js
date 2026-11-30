@@ -86,7 +86,10 @@ import {
   handleAddExtraTaskSubmit,
   deleteExtraTask
 } from './components/header.js';
-import { exportBackupJSON, triggerRestoreSystemData, exportPartyMemberReviewDoc } from './services/backupService.js';
+import { exportBackupJSON, triggerRestoreSystemData, openRestoreDataModal, exportPartyMemberReviewDoc } from './services/backupService.js';
+import { renderFileUploadHTML, initFileUpload } from './components/fileUpload.js';
+import { openUxuiShowcaseModal, closeUxuiShowcaseModal, triggerLucianAction } from './components/uxuiShowcase.js';
+import { handlePlanUploadedFile } from './components/planScanner.js';
 import { switchTab, toggleMobileDrawer, renderSidebar, renderBottomNav, renderMobileDrawer } from './components/sidebar.js';
 import {
   renderDashboard,
@@ -231,9 +234,16 @@ const globalBindings = {
   backupSystemData: exportBackupJSON,
   exportBackupJSON,
   triggerRestoreSystemData,
+  openRestoreDataModal,
   exportPartyMemberReviewDoc,
   handleCommandKClick,
   openAdminElevationModal,
+  renderFileUploadHTML,
+  initFileUpload,
+  openUxuiShowcaseModal,
+  closeUxuiShowcaseModal,
+  triggerLucianAction,
+  handlePlanUploadedFile,
 
   // Tournaments
   renderTournaments,

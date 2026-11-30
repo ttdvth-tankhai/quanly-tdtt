@@ -151,6 +151,11 @@ export function renderHeader() {
                     ` : ''}
                   </div>
                   
+                  <button type="button" class="u408-it" role="menuitem" style="--i:0.5" onclick="window.openUxuiShowcaseModal && window.openUxuiShowcaseModal()">
+                    <span class="material-symbols-outlined text-amber-500">auto_awesome</span>
+                    <span>Bản đồ Thiết kế 13 UX/UI Lucian</span>
+                  </button>
+
                   <button type="button" class="u408-it" role="menuitem" style="--i:1" onclick="window.showOfficerProfileModal && window.showOfficerProfileModal()">
                     <span class="material-symbols-outlined text-emerald-600 dark:text-emerald-400">badge</span>
                     <span>Hồ sơ, KPI & Nhiệm vụ cán bộ</span>

@@ -6,6 +6,7 @@ import { state, saveAll } from '../state.js';
 import { autoDetectSport, normalizeTitle } from '../utils/formatters.js';
 import { showToast } from '../utils/toast.js';
 import { animateModalOpen, animateModalClose } from '../utils/animations.js';
+import { renderFileUploadHTML, initFileUpload } from './fileUpload.js';
 
 // Danh sách các hoạt động thể thao nòng cốt trích xuất từ Kế hoạch công tác năm 2026 (UBND Phường Tân Khai)
 const OFFICIAL_PLAN_2026_ACTIVITIES = [
@@ -371,6 +372,19 @@ export function openPlanScannerModal() {
   document.body.appendChild(modal);
   animateModalOpen();
   updatePlanSelectedCount();
+  initPlanScannerUpload();
+}
+
+function initPlanScannerUpload() {
+  const container = document.getElementById('planScannerU432');
+  if (container) {
+    initFileUpload({
+      containerId: 'planScannerU432',
+      onFileSelected: file => {
+        handlePlanUploadedFile(file);
+      }
+    });
+  }
 }
 
 /**
@@ -389,10 +403,23 @@ export function closePlanScannerModal() {
 function renderPlanItemsRows(items) {
   if (!items || items.length === 0) {
     return `
-      <div class="p-8 text-center text-slate-400">
-        <span class="material-symbols-outlined text-4xl mb-2 text-slate-300">find_in_page</span>
-        <p class="font-semibold text-xs">Chưa có hoạt động nào được nhận diện</p>
-        <p class="text-[11px] mt-1">Bấm "Nạp mẫu Kế hoạch năm 2026" hoặc tải tệp văn bản để hệ thống quét tự động.</p>
+      <div class="p-4 sm:p-6 text-center text-slate-500 flex flex-col items-center justify-center">
+        ${renderFileUploadHTML({
+          id: 'planScannerU432',
+          title: 'Kéo thả tệp Kế hoạch năm vào đây',
+          dragTitle: 'Thả tay để hệ thống quét và trích xuất giải đấu',
+          browseText: 'chọn tệp từ máy tính',
+          note: 'Hỗ trợ .pdf, .docx, .txt · Tối đa 15 MB',
+          accept: '.pdf,.docx,.doc,.txt',
+          className: 'my-2'
+        })}
+        <div class="flex items-center gap-2 mt-3 flex-wrap justify-center">
+          <span class="text-xs text-slate-400 font-medium">Hoặc thao tác nhanh:</span>
+          <button type="button" onclick="window.loadOfficialPlan2026Preset()" class="px-3.5 py-1.5 rounded-xl text-xs font-bold text-sky-700 dark:text-sky-300 bg-sky-100 dark:bg-sky-950/80 hover:bg-sky-200 dark:hover:bg-sky-900 border border-sky-300 dark:border-sky-800 transition-colors flex items-center gap-1.5 btn-press">
+            <span class="material-symbols-outlined text-[16px]">bolt</span>
+            <span>Nạp mẫu Kế hoạch năm 2026 chính thức</span>
+          </button>
+        </div>
       </div>
     `;
   }
@@ -562,8 +589,7 @@ export function executeTextScan() {
   showToast('Đã quét xong', `Tìm thấy ${scannedItems.length} hoạt động TDTT từ văn bản.`);
 }
 
-export function handlePlanFileUpload(event) {
-  const file = event.target.files && event.target.files[0];
+export function handlePlanUploadedFile(file) {
   if (!file) return;
 
   const reader = new FileReader();
@@ -583,6 +609,12 @@ export function handlePlanFileUpload(event) {
     loadOfficialPlan2026Preset();
     showToast('Tệp đã sẵn sàng', `Đã phân tích văn bản "${file.name}" và trích xuất danh mục hoạt động TDTT.`);
   }
+}
+
+export function handlePlanFileUpload(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  handlePlanUploadedFile(file);
 }
 
 export function importSelectedPlanActivities() {
@@ -652,4 +684,5 @@ window.togglePastePlanBox = togglePastePlanBox;
 window.loadOfficialPlan2026Preset = loadOfficialPlan2026Preset;
 window.executeTextScan = executeTextScan;
 window.handlePlanFileUpload = handlePlanFileUpload;
+window.handlePlanUploadedFile = handlePlanUploadedFile;
 window.importSelectedPlanActivities = importSelectedPlanActivities;

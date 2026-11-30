@@ -42,6 +42,9 @@ function getPaletteItems(query = '') {
   const q = query.trim().toLowerCase();
 
   const actions = [
+    { type: 'action', title: 'Khám phá Bản đồ 13 Thành phần Thiết kế UX/UI (Lucian Suite)', icon: 'auto_awesome', action: "window.closeCommandPalette(); window.openUxuiShowcaseModal();", category: 'Giao diện & Thiết kế' },
+    { type: 'action', title: 'Quét Kế hoạch năm tự động (Kéo thả tệp #432)', icon: 'document_scanner', action: "window.closeCommandPalette(); window.openPlanScannerModal();", category: 'Tác vụ nhanh' },
+    { type: 'action', title: 'Phục hồi dữ liệu từ JSON (Tải tệp #432)', icon: 'restore_page', action: "window.closeCommandPalette(); window.openRestoreDataModal();", category: 'Hệ thống' },
     { type: 'action', title: 'Thêm giải đấu mới (Phím N)', icon: 'add_circle', action: "window.closeCommandPalette(); window.openActivityModal();", category: 'Tác vụ nhanh' },
     { type: 'action', title: 'Đồng bộ hai chiều với Google Drive', icon: 'cloud_sync', action: "window.closeCommandPalette(); window.pullFromGoogleSheet(false);", category: 'Tác vụ nhanh' },
     { type: 'action', title: 'Cấu hình Bot Telegram & Lịch nhắc việc', icon: 'send', action: "window.closeCommandPalette(); window.openTelegramConfigModal();", category: 'Tác vụ nhanh' },

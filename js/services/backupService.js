@@ -7,6 +7,7 @@
 import { state, saveAll, healDataEncoding } from '../state.js';
 import { showToast } from '../utils/toast.js';
 import { formatVNCurrency } from '../utils/formatters.js';
+import { renderFileUploadHTML, initFileUpload } from '../components/fileUpload.js';
 
 /**
  * Xuất toàn bộ cơ sở dữ liệu hệ thống ra file JSON
@@ -62,33 +63,82 @@ export function exportBackupJSON() {
 }
 
 /**
- * Kích hoạt hộp thoại chọn file JSON phục hồi
+ * Kích hoạt hộp thoại phục hồi dữ liệu từ file JSON (Lucian #432 Drop Zone)
  */
 export function triggerRestoreSystemData() {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = '.json,application/json';
-  input.style.display = 'none';
+  openRestoreDataModal();
+}
 
-  input.onchange = function (e) {
-    const file = e.target.files[0];
-    if (!file) return;
+export function openRestoreDataModal() {
+  const existing = document.getElementById('restoreDataModal');
+  if (existing) existing.remove();
 
-    const reader = new FileReader();
-    reader.onload = function (evt) {
-      try {
-        const json = JSON.parse(evt.target.result);
-        applyRestoredData(json, file.name);
-      } catch (err) {
-        showToast('Lỗi định dạng', 'File tải lên không phải định dạng JSON hợp lệ: ' + err.message);
+  const modal = document.createElement('div');
+  modal.id = 'restoreDataModal';
+  modal.className = 'fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4';
+  modal.innerHTML = `
+    <div class="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 modal-animate text-slate-800 dark:text-slate-100 text-left">
+      <!-- Modal Header -->
+      <div class="flex items-start justify-between pb-3.5 border-b border-slate-200 dark:border-slate-800">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 border border-indigo-500/20">
+            <span class="material-symbols-outlined text-[24px]">restore_page</span>
+          </div>
+          <div>
+            <h3 class="text-base font-bold text-slate-900 dark:text-white">
+              Phục Hồi Dữ Liệu Hệ Thống
+            </h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Khôi phục dữ liệu từ tệp sao lưu JSON đã tải về trước đó
+            </p>
+          </div>
+        </div>
+        <button onclick="document.getElementById('restoreDataModal')?.remove()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+
+      <!-- File Upload Drop Zone (Lucian #432) -->
+      <div class="py-4">
+        ${renderFileUploadHTML({
+          id: 'restoreBackupU432',
+          title: 'Kéo thả tệp sao lưu JSON vào đây',
+          dragTitle: 'Thả tay để kiểm tra và nạp tệp',
+          browseText: 'chọn tệp từ máy tính',
+          note: 'Chấp nhận .json · Tối đa 15 MB',
+          accept: '.json,application/json'
+        })}
+      </div>
+
+      <div class="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center text-xs text-slate-500">
+        <span>Đảm bảo tệp đúng định dạng sao lưu của Phường Tân Khai</span>
+        <button type="button" onclick="document.getElementById('restoreDataModal')?.remove()" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
+          Đóng
+        </button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(modal);
+
+  setTimeout(() => {
+    initFileUpload({
+      containerId: 'restoreBackupU432',
+      onFileSelected: file => {
+        const reader = new FileReader();
+        reader.onload = function (evt) {
+          try {
+            const json = JSON.parse(evt.target.result);
+            modal.remove();
+            applyRestoredData(json, file.name);
+          } catch (err) {
+            showToast('Lỗi định dạng', 'File tải lên không phải định dạng JSON hợp lệ: ' + err.message);
+          }
+        };
+        reader.readAsText(file);
       }
-    };
-    reader.readAsText(file);
-    input.remove();
-  };
-
-  document.body.appendChild(input);
-  input.click();
+    });
+  }, 100);
 }
 
 /**
@@ -338,4 +388,5 @@ export function exportPartyMemberReviewDoc() {
 // Bind to window for global access
 window.backupSystemData = exportBackupJSON;
 window.triggerRestoreSystemData = triggerRestoreSystemData;
+window.openRestoreDataModal = openRestoreDataModal;
 window.exportPartyMemberReviewDoc = exportPartyMemberReviewDoc;
