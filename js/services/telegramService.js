@@ -542,7 +542,7 @@ export async function activateTelegramWebhook() {
 
 export async function checkTelegramWebhookStatus() {
       const settings = state.telegramSettings || {};
-      const botToken = settings.botToken || document.getElementById('tg_bot_token')?.value.trim();
+      const botToken = (document.getElementById('tg_bot_token')?.value || settings.botToken || '').replace(/\s+/g, '');
       if (!botToken) {
         showToast('Thiếu Bot Token', 'Chưa có Bot Token để kiểm tra!', 'warning');
         return;
@@ -550,21 +550,40 @@ export async function checkTelegramWebhookStatus() {
 
       const tgInfoUrl = `https://api.telegram.org/bot${botToken}/getWebhookInfo`;
       try {
-        const resp = await fetch(tgInfoUrl);
-        const res = await resp.json();
+        const [tgResp, gasResp] = await Promise.all([
+          fetch(tgInfoUrl),
+          state.apiUrl ? fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=test').catch(() => null) : Promise.resolve(null)
+        ]);
+        const res = await tgResp.json();
+        let gasInfo = null;
+        try { if (gasResp && gasResp.ok) gasInfo = await gasResp.json(); } catch (e) {}
+
         if (res.ok) {
           const info = res.result;
-          let msg = `• Đường link Webhook đang liên kết: ${info.url || '(Chưa liên kết)'}\n`;
+          let msg = `• Đường link Webhook trên Telegram: ${info.url || '(CHƯA GẮN WEBHOOK — Bấm "Kích hoạt Webhook" ngay!)'}\n`;
           msg += `• Số tin nhắn đang chờ xử lý: ${info.pending_update_count || 0}\n`;
-          if (info.last_error_message) {
-            msg += `\nCẢNH BÁO LỖI GẦN NHẤT TỪ GOOGLE APPS SCRIPT:\n${info.last_error_message}\n(Thời điểm: ${new Date(info.last_error_date * 1000).toLocaleString('vi-VN')})\n\nCách khắc phục:\n1. Dán code mới từ Code.gs vào Apps Script & Deploy.\n2. Bấm 'Kích hoạt Webhook' để xóa sạch tin nhắn tắc cũ.\n3. Gửi tin nhắn mới cho Bot.`;
-          } else if (info.url) {
-            msg += `\nTrạng thái: KẾT NỐI HOÀN TOÀN TỐT! Webhook đang hoạt động thông suốt.`;
+
+          if (gasInfo) {
+            msg += `• Phiên bản Google Apps Script đang chạy: v${gasInfo.version || '?'}\n`;
+            if (gasInfo.version && parseFloat(gasInfo.version) < 4.2) {
+              msg += `\n⚠️ CẢNH BÁO QUAN TRỌNG:\nGoogle Apps Script trên Drive của Sếp vẫn đang chạy bản cũ (v${gasInfo.version}). Sếp cần copy toàn bộ mã trong tệp Code.gs mới nhất dán vào Apps Script và chọn Deploy → Manage deployments → New version!\n`;
+            } else {
+              msg += `• Bot Token trên Drive: ${gasInfo.hasBotToken ? 'Đã lưu (' + (gasInfo.botTokenPrefix || '') + '...)' : 'CHƯA CÓ'}\n`;
+              msg += `• Gemini Key trên Drive: ${gasInfo.hasGeminiKey ? 'Đã lưu' : 'CHƯA CÓ'}\n`;
+            }
           }
+
+          if (info.last_error_message) {
+            msg += `\nCẢNH BÁO LỖI GẦN NHẤT:\n${info.last_error_message}\n(Thời điểm: ${new Date(info.last_error_date * 1000).toLocaleString('vi-VN')})\n`;
+          } else if (info.url && (!gasInfo || parseFloat(gasInfo.version || '0') >= 4.2)) {
+            msg += `\nTrạng thái: KẾT NỐI 2 CHIỀU HOÀN TOÀN TỐT!`;
+          }
+
+          const hasWarn = !info.url || !!info.last_error_message || (gasInfo && parseFloat(gasInfo.version || '0') < 4.2);
           openAlertDialog({
-            title: 'Kết Quả Kiểm Tra Webhook Telegram',
+            title: 'Chẩn Đoán Kết Nối Telegram & Apps Script',
             message: msg,
-            variant: info.last_error_message ? 'warning' : 'success',
+            variant: hasWarn ? 'warning' : 'success',
             icon: 'stethoscope'
           });
         } else {
@@ -879,14 +898,44 @@ export async function handleSaveTelegramSettings(e) {
       };
       saveAll(true);
 
-      // Đồng bộ ngay lên Google Apps Script và Google Sheet
+      // Đồng bộ ngay lên Google Apps Script và TỰ ĐỘNG gắn lại Webhook cho Token mới (rất quan trọng khi vừa Revoke Token!)
+      let webhookSynced = false;
+      let gasVersionWarning = false;
+      let gasCurVer = '';
       if (state.apiUrl) {
         try {
-          fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=saveTelegramToken&botToken=' + encodeURIComponent(botToken) + '&chatId=' + encodeURIComponent(chatId) + (geminiApiKey ? '&geminiKey=' + encodeURIComponent(geminiApiKey) : '') + '&geminiModel=' + encodeURIComponent(geminiModel));
+          await fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=saveTelegramToken&botToken=' + encodeURIComponent(botToken) + '&chatId=' + encodeURIComponent(chatId) + (geminiApiKey ? '&geminiKey=' + encodeURIComponent(geminiApiKey) : '') + '&geminiModel=' + encodeURIComponent(geminiModel));
+          const testResp = await fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=test');
+          const testJson = await testResp.json().catch(() => null);
+          if (testJson && testJson.version) {
+            gasCurVer = String(testJson.version);
+            if (parseFloat(gasCurVer) < 4.2) gasVersionWarning = true;
+          }
         } catch (err) {}
+
+        if (botToken) {
+          try {
+            const whResp = await fetch(`https://api.telegram.org/bot${botToken}/setWebhook?url=${encodeURIComponent(state.apiUrl)}&drop_pending_updates=true`);
+            const whJson = await whResp.json();
+            webhookSynced = !!whJson.ok;
+          } catch (e) {}
+        }
       }
 
-      showToast('Đã lưu cài đặt Telegram', 'Bot Token, Chat ID và cấu hình Trợ lý AI đã được lưu an toàn.');
+      if (gasVersionWarning) {
+        openAlertDialog({
+          title: 'Đã Lưu Token Mới & Webhook (Cần Cập Nhật Apps Script)',
+          message: `• Đã lưu Bot Token mới, Gemini Key và tự động gắn lại Webhook lên Telegram: ${webhookSynced ? 'Thành công' : 'Cần bấm Kích hoạt Webhook'}.\n\n⚠️ NHƯNG Google Apps Script trên Drive của Sếp vẫn đang chạy bản cũ (v${gasCurVer}) nên Bot chưa hiểu các lệnh AI mới hoặc vẫn dùng token cũ!\n\n👉 Sếp copy lại toàn bộ tệp Code.gs (v4.2) dán vào Apps Script → bấm Deploy → Manage deployments → Edit (biểu tượng cây bút) → chọn New version → Deploy nhé!`,
+          variant: 'warning'
+        });
+      } else {
+        showToast(
+          'Đã lưu & kết nối Webhook',
+          webhookSynced
+            ? 'Bot Token mới, Gemini AI và Webhook 2 chiều đã được đồng bộ thành công!'
+            : 'Đã lưu Bot Token, Chat ID và cấu hình Trợ lý AI.'
+        );
+      }
     }
 
 export function saveQuickReminderMsg() {

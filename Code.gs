@@ -14,7 +14,7 @@ const DB_CELL           = 'A1';
 const DB_META_CELL      = 'B1';
 const CHUNK_SIZE        = 45000;
 const MAX_BACKUPS       = 3;
-const CURRENT_VERSION   = '4.1';
+const CURRENT_VERSION   = '4.2';
 
 /**
  * ==============================================================================
@@ -59,11 +59,20 @@ function doGet(e) {
           timestamp: new Date().toISOString()
         };
       } else if (action === 'test') {
+        var propsTest = PropertiesService.getScriptProperties();
+        var dataTest = null;
+        try { dataTest = getAppData(); } catch (eTest) {}
+        var curBotTok = (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.botToken) || propsTest.getProperty('BOT_TOKEN') || '';
+        var curGemKey = (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.geminiApiKey) || propsTest.getProperty('GEMINI_API_KEY') || '';
         result = {
           success: true,
           message: 'Kết nối Google Apps Script API Phường Tân Khai thành công!',
           spreadsheetId: MY_SPREADSHEET_ID,
           version: CURRENT_VERSION,
+          hasBotToken: !!curBotTok,
+          botTokenPrefix: curBotTok ? curBotTok.substring(0, 6) : '',
+          hasGeminiKey: !!curGemKey,
+          geminiModel: (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.geminiModel) || propsTest.getProperty('GEMINI_MODEL') || 'auto',
           timestamp: new Date().toISOString()
         };
       } else if (action === 'sendTelegram') {
@@ -318,6 +327,17 @@ function saveAppData(data) {
     var sheet = getOrCreateDatabaseSheet();
     var jsonStr = JSON.stringify(data);
     var size = jsonStr.length;
+
+    // Đồng bộ cấu hình Telegram & Gemini mới nhất từ Web vào ScriptProperties
+    try {
+      if (data.telegramSettings) {
+        var sp = PropertiesService.getScriptProperties();
+        if (data.telegramSettings.botToken) sp.setProperty('BOT_TOKEN', String(data.telegramSettings.botToken).replace(/\s+/g, ''));
+        if (data.telegramSettings.chatId) sp.setProperty('CHAT_ID', String(data.telegramSettings.chatId).replace(/\s+/g, ''));
+        if (data.telegramSettings.geminiApiKey) sp.setProperty('GEMINI_API_KEY', String(data.telegramSettings.geminiApiKey).trim());
+        if (data.telegramSettings.geminiModel) sp.setProperty('GEMINI_MODEL', String(data.telegramSettings.geminiModel).trim());
+      }
+    } catch (syncPropErr) {}
 
     // 1. Tự động sao lưu dữ liệu cũ vào sheet Backup_TDTT
     try {
@@ -780,8 +800,9 @@ function handleTelegramWebhook(update) {
 
     var scriptProps = PropertiesService.getScriptProperties();
     var data = getAppData() || {};
-    var token = scriptProps.getProperty('BOT_TOKEN') || (data.telegramSettings && data.telegramSettings.botToken) || '9210349656:AAHjejkU7x5MWi71IBoHpQlhKAG59Z3BJA';
-    var myChatId = scriptProps.getProperty('CHAT_ID') || (data.telegramSettings && String(data.telegramSettings.chatId)) || '6403485662';
+    var token = (data.telegramSettings && data.telegramSettings.botToken) || scriptProps.getProperty('BOT_TOKEN') || '';
+    var myChatId = (data.telegramSettings && data.telegramSettings.chatId && String(data.telegramSettings.chatId)) || scriptProps.getProperty('CHAT_ID') || '6403485662';
+    if (!token) return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
 
     // 1. Kiểm tra quyền hạn bảo mật (Tuyệt đối không hiển thị tên thật)
     if (chatId !== myChatId) {
@@ -790,7 +811,7 @@ function handleTelegramWebhook(update) {
     }
 
     // 1B. XỬ LÝ ẢNH CHỤP CÔNG VĂN / TIN NHẮN THOẠI (VOICE) / TÀI LIỆU PDF BẰNG GEMINI MULTIMODAL
-    var geminiKey = scriptProps.getProperty('GEMINI_API_KEY') || (data.telegramSettings && data.telegramSettings.geminiApiKey) || '';
+    var geminiKey = (data.telegramSettings && data.telegramSettings.geminiApiKey) || scriptProps.getProperty('GEMINI_API_KEY') || '';
     var hasMedia = !!(msgObj.photo || msgObj.voice || msgObj.audio || msgObj.document);
     if (hasMedia) {
       if (!geminiKey) {
@@ -1349,10 +1370,11 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, me
       });
     }
 
-    var preferredModel = PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || (data.telegramSettings && data.telegramSettings.geminiModel) || 'gemini-3.1-pro-preview';
-    var modelCandidates = [preferredModel, 'gemini-3.8-flash', 'gemini-3.1-pro-preview', 'gemini-2.5-flash'];
+    var preferredModel = (data.telegramSettings && data.telegramSettings.geminiModel) || PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || 'gemini-2.5-flash';
+    var modelCandidates = [preferredModel, 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-3.8-flash', 'gemini-3.1-pro-preview', 'gemini-flash-latest', 'gemini-pro-latest'];
     var tried = {};
     var resp = null;
+    var lastErrMsg = '';
     for (var mi = 0; mi < modelCandidates.length; mi++) {
       var mName = modelCandidates[mi];
       if (!mName || tried[mName]) continue;
@@ -1371,8 +1393,52 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, me
         resp = attempt;
         break;
       }
+      lastErrMsg = 'HTTP ' + attempt.getResponseCode();
+      // Nếu lỗi 400/401/403 (Key sai hoặc hết quyền) thì dừng sớm khỏi thử tiếp
+      if (attempt.getResponseCode() === 400 || attempt.getResponseCode() === 401 || attempt.getResponseCode() === 403) {
+        break;
+      }
     }
-    if (!resp || resp.getResponseCode() !== 200) return false;
+
+    // Nếu toàn bộ tên model tĩnh bị 404, tự động gọi GET /v1beta/models để lấy model đang hoạt động thực tế của Key
+    if (!resp) {
+      try {
+        var listResp = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(geminiKey), { muteHttpExceptions: true });
+        if (listResp.getResponseCode() === 200) {
+          var listJson = JSON.parse(listResp.getContentText());
+          var avail = (listJson.models || []).filter(function(m) {
+            return m.supportedGenerationMethods && m.supportedGenerationMethods.indexOf('generateContent') !== -1;
+          });
+          var wantPro = String(preferredModel).indexOf('pro') !== -1;
+          avail.sort(function(a, b) {
+            var aScore = (wantPro && a.name.indexOf('pro') !== -1) || (!wantPro && a.name.indexOf('flash') !== -1) ? 1 : 0;
+            var bScore = (wantPro && b.name.indexOf('pro') !== -1) || (!wantPro && b.name.indexOf('flash') !== -1) ? 1 : 0;
+            return bScore - aScore;
+          });
+          for (var ai = 0; ai < Math.min(3, avail.length); ai++) {
+            var dynUrl = 'https://generativelanguage.googleapis.com/v1beta/' + avail[ai].name + ':generateContent?key=' + encodeURIComponent(geminiKey);
+            var dynAttempt = UrlFetchApp.fetch(dynUrl, {
+              method: 'post',
+              contentType: 'application/json',
+              payload: JSON.stringify({
+                contents: [{ parts: parts }],
+                generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
+              }),
+              muteHttpExceptions: true
+            });
+            if (dynAttempt.getResponseCode() === 200) {
+              resp = dynAttempt;
+              break;
+            }
+          }
+        }
+      } catch (listErr) {}
+    }
+
+    if (!resp || resp.getResponseCode() !== 200) {
+      Logger.log('Gemini failed: ' + lastErrMsg);
+      return false;
+    }
     var json = JSON.parse(resp.getContentText());
     var rawOut = json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts[0].text;
     if (!rawOut) return false;
