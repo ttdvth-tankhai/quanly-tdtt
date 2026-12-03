@@ -82,6 +82,7 @@ export function triggerSafeDelete({
     onUndo,
     onCommit
   };
+  if (typeof window !== 'undefined') window._hasPendingUndoDelete = true;
 
   isPaused = false;
   lastTick = performance.now();
@@ -116,6 +117,7 @@ export function commitSafeDelete() {
   if (!activeUndoSlot) return;
   const callback = activeUndoSlot.onCommit;
   activeUndoSlot = null;
+  if (typeof window !== 'undefined') window._hasPendingUndoDelete = false;
   cancelAnimationFrame(rafId);
   rafId = 0;
 
@@ -130,6 +132,7 @@ export function commitSafeDelete() {
 export function cancelSafeDelete() {
   if (!activeUndoSlot) return;
   activeUndoSlot = null;
+  if (typeof window !== 'undefined') window._hasPendingUndoDelete = false;
   cancelAnimationFrame(rafId);
   rafId = 0;
 

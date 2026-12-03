@@ -162,8 +162,8 @@ export function handleAuthFormSubmit(e) {
     goBtn.classList.remove('is-busy');
     goBtn.removeAttribute('aria-busy');
 
-    // Chấp nhận tài khoản: admin / mật khẩu: Tk2026@ hoặc tran_quoc_duoc / Tk2026@
-    const isValid = (u === 'admin' && p === 'Tk2026@') || (u === 'tran_quoc_duoc' && p === 'Tk2026@');
+    // Chấp nhận tài khoản: admin / mật khẩu: 000000 hoặc tran_quoc_duoc / 000000
+    const isValid = (u === 'admin' && p === '000000') || (u === 'tran_quoc_duoc' && p === '000000');
 
     if (isValid) {
       goBtn.classList.add('is-ok');
@@ -199,7 +199,7 @@ export function handleQuickPinLogin() {
     window.openPinVerifyModal({
       title: 'ĐĂNG NHẬP NHANH BẰNG MÃ PIN',
       subtitle: 'Nhập mã PIN an ninh 6 chữ số để truy cập trực tiếp',
-      expectedPin: '123123',
+      expectedPin: '000000',
       onSuccess: () => {
         state.isAuthenticated = true;
         lsSet('tk_auth', true);

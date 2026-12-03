@@ -2,13 +2,14 @@
 // COMPONENT: CÁC MODAL DIALOGS (ACTIVITY MODAL, SYNC MODAL, CLOSE MODAL)
 // ==============================================================================
 
-import { state, saveAll, getActivityReportStatus } from '../state.js';
+import { state, saveAll, getActivityReportStatus, buildActivityTombstoneKeys } from '../state.js';
 import { SPREADSHEET_ID } from '../data/constants.js';
 import { normalizeTitle, normalizeCode, normalizeDate, extractYearFromDate, extractQuarterFromDate, autoDetectSport, sortActivitiesByLatest } from '../utils/formatters.js';
 import { showToast } from '../utils/toast.js';
 import { animateModalOpen, animateModalClose } from '../utils/animations.js';
 import { triggerSafeDelete } from '../utils/undoToast.js';
 import { requireAdminElevation } from '../utils/adminGuard.js';
+import { openConfirmDialog } from '../utils/confirmDialog.js';
 
     export function openActivityModal(actId = null) {
       if (!state.isAdminElevated) {
@@ -342,34 +343,61 @@ import { requireAdminElevation } from '../utils/adminGuard.js';
       } else {
         state.activities.unshift(item);
       }
+      // Nếu giải mới thêm trùng key từng xóa trước đây, gỡ khỏi danh sách đã xóa
+      const itemKeys = new Set(buildActivityTombstoneKeys(item));
+      if (Array.isArray(state.deletedActivityIds) && state.deletedActivityIds.length) {
+        state.deletedActivityIds = state.deletedActivityIds.filter(k => !itemKeys.has(String(k)));
+      }
       state.activities = sortActivitiesByLatest(state.activities);
-      saveAll();
+      saveAll(true);
       window.closeModal();
       showToast('Đã lưu thành công', `Giải đấu "${item.title}" (${item.status}) đã được lưu trữ.`);
       window.renderApp();
     }
 
     export function confirmDeleteActivity(id) {
+      if (!state.isAdminElevated) {
+        return requireAdminElevation(
+          () => confirmDeleteActivity(id),
+          'xóa giải đấu'
+        );
+      }
       const item = state.activities.find(a => a.id === id);
       if (!item) return;
 
-      const removedIndex = state.activities.findIndex(a => a.id === id);
-      state.activities = state.activities.filter(a => a.id !== id);
-      saveAll();
-      window.renderApp();
-
-      triggerSafeDelete({
-        itemName: item.title,
-        duration: 5000,
-        onUndo: () => {
-          state.activities.splice(removedIndex, 0, item);
-          saveAll();
-          showToast('Đã phục hồi', `Đã khôi phục giải đấu "${item.title}".`);
+      openConfirmDialog({
+        title: 'Xác Nhận Xóa Giải Đấu',
+        message: 'Đồng chí có chắc chắn muốn xóa giải đấu này khỏi hệ thống và Google Drive?',
+        detail: `${item.code || ''} • ${item.title}`,
+        confirmText: 'Xóa giải đấu',
+        cancelText: 'Giữ lại',
+        variant: 'danger',
+        icon: 'delete_forever',
+        onConfirm: () => {
+          const removedIndex = state.activities.findIndex(a => a.id === id);
+          const keys = buildActivityTombstoneKeys(item);
+          state.deletedActivityIds = Array.from(new Set([...(state.deletedActivityIds || []), ...keys]));
+          state.activities = state.activities.filter(a => a.id !== id);
+          saveAll(true);
           window.renderApp();
-        },
-        onCommit: () => {
-          saveAll();
-          showToast('Đã xóa vĩnh viễn', `Đã hoàn tất xóa giải đấu "${item.title}".`, 'info');
+
+          triggerSafeDelete({
+            itemName: item.title,
+            duration: 5000,
+            onUndo: () => {
+              const keySet = new Set(keys);
+              state.deletedActivityIds = (state.deletedActivityIds || []).filter(k => !keySet.has(String(k)));
+              state.activities.splice(Math.max(0, removedIndex), 0, item);
+              state.activities = sortActivitiesByLatest(state.activities);
+              saveAll(true);
+              showToast('Đã phục hồi', `Đã khôi phục giải đấu "${item.title}".`);
+              window.renderApp();
+            },
+            onCommit: () => {
+              saveAll(true);
+              showToast('Đã xóa vĩnh viễn', `Đã xóa giải đấu "${item.title}" và đồng bộ lên Drive.`, 'info');
+            }
+          });
         }
       });
     }

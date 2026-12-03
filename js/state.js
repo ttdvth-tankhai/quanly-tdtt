@@ -17,6 +17,17 @@ import { DEFAULT_API_URL } from './data/constants.js';
 import { sortActivitiesByLatest } from './utils/formatters.js';
 import { mergeActivitiesSmartly, pushToGoogleSheet } from './services/googleSync.js';
 import { showToast } from './utils/toast.js';
+import { openConfirmDialog } from './utils/confirmDialog.js';
+
+export function buildActivityTombstoneKeys(act) {
+  if (!act) return [];
+  const keys = [];
+  if (act.id) keys.push(String(act.id));
+  const cleanTitle = (act.title || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const datePart = (act.date || '').trim();
+  if (cleanTitle) keys.push(`${cleanTitle}_${datePart}`);
+  return keys;
+}
 
 export function lsGet(k, def) {
   try {
@@ -33,6 +44,8 @@ export function lsSet(k, v) {
   } catch (e) {}
 }
 
+const initialDeletedIds = lsGet('tk_deleted_activity_ids', []);
+
 export const state = {
   isAuthenticated: lsGet('tk_auth', true),
   isAdminElevated: lsGet('tk_admin_elevated', false),
@@ -44,8 +57,12 @@ export const state = {
   // Multi-Year Architecture
   selectedYear: lsGet('tk_selected_year', 'all'),
 
-  // Data Collections - Tự động hợp nhất bảo toàn đủ 30 giải thực tế và xếp giải mới nhất ở vị trí #1
-  activities: sortActivitiesByLatest(mergeActivitiesSmartly(lsGet('tk_activities', []), INITIAL_ACTIVITIES)).map(a => {
+  // Danh sách ID/Key các giải đấu đã xóa vĩnh viễn (tránh bị khôi phục lại khi F5 hoặc đồng bộ)
+  deletedActivityIds: initialDeletedIds,
+  lastLocalSaveAt: 0,
+
+  // Data Collections - Hợp nhất giữ toàn vẹn giải thực tế nhưng tôn trọng danh sách đã xóa
+  activities: sortActivitiesByLatest(mergeActivitiesSmartly(lsGet('tk_activities', []), INITIAL_ACTIVITIES, initialDeletedIds)).map(a => {
     if (!a.planType) {
       const init = INITIAL_ACTIVITIES.find(ia => ia.id === a.id || (ia.title && a.title && ia.title.trim().toLowerCase() === a.title.trim().toLowerCase()));
       a.planType = init?.planType || (a.category === 'Cấp phường' ? 'plan' : 'extra');
@@ -74,7 +91,8 @@ export const state = {
   reportYear: lsGet('tk_rep_year', new Date().getFullYear()),
   reportRecipient: lsGet('tk_rep_recipient', 'vp_trungtam'),
   reportSubTab: 'document',
-  activeReportId: 'rep-09',
+  activeReportId: null,
+  isViewingSavedReport: false,
 
   // Telegram Multi-Scheduler Engine
   telegramSettings: lsGet('tk_telegram_settings', {
@@ -116,8 +134,10 @@ export function queueAutoSync() {
   }, 2500);
 }
 
-export function saveAll() {
+export function saveAll(immediatePush = false) {
+  state.lastLocalSaveAt = Date.now();
   lsSet('tk_activities', state.activities);
+  lsSet('tk_deleted_activity_ids', state.deletedActivityIds || []);
   lsSet('tk_clubs', state.clubs);
   lsSet('tk_schedules', state.schedules);
   lsSet('tk_facilities', state.facilities);
@@ -134,7 +154,12 @@ export function saveAll() {
   lsSet('tk_telegram_settings', state.telegramSettings);
   lsSet('tk_telegram_schedules', state.telegramSchedules);
   lsSet('tk_kpi_targets', state.kpiTargets);
-  queueAutoSync();
+  if (immediatePush) {
+    if (syncTimer) clearTimeout(syncTimer);
+    if (state.autoSync && state.apiUrl) pushToGoogleSheet(false);
+  } else {
+    queueAutoSync();
+  }
 }
 
 export function healDataEncoding() {
@@ -223,22 +248,31 @@ healDataEncoding();
       if (!act) return;
       const status = getActivityReportStatus(act);
       if (status.isReported) {
-        if (confirm(`Giải đấu "${act.title}" đang được đánh dấu "Đã báo cáo (${status.reportCode})".\n\nBạn có muốn chuyển trạng thái sang "Chưa lập báo cáo" không?`)) {
-          act.isReported = false;
-          delete act.reportedInReport;
-          (state.savedReports || []).forEach(r => {
-            if (Array.isArray(r.reportedActIds)) {
-              r.reportedActIds = r.reportedActIds.filter(id => id !== actId);
-            }
-          });
-          saveAll();
-          showToast('Đã chuyển trạng thái', `Giải "${act.title}" đã chuyển sang Chưa báo cáo.`);
-          window.renderApp();
-        }
+        openConfirmDialog({
+          title: 'Đổi Trạng Thái Báo Cáo',
+          message: `Giải đấu "${act.title}" đang được đánh dấu Đã báo cáo (${status.reportCode}).`,
+          detail: 'Đồng chí có muốn chuyển trạng thái giải đấu này sang "Chờ lập báo cáo" không?',
+          confirmText: 'Chuyển trạng thái',
+          cancelText: 'Giữ nguyên',
+          variant: 'warning',
+          icon: 'published_with_changes',
+          onConfirm: () => {
+            act.isReported = false;
+            delete act.reportedInReport;
+            (state.savedReports || []).forEach(r => {
+              if (Array.isArray(r.reportedActIds)) {
+                r.reportedActIds = r.reportedActIds.filter(id => id !== actId);
+              }
+            });
+            saveAll(true);
+            showToast('Đã chuyển trạng thái', `Giải "${act.title}" đã chuyển sang Chờ báo cáo.`);
+            window.renderApp();
+          }
+        });
       } else {
         act.isReported = true;
         act.reportedInReport = 'Đã chốt BC';
-        saveAll();
+        saveAll(true);
         showToast('Đã đánh dấu Đã báo cáo', `Giải "${act.title}" đã được đánh dấu Đã báo cáo.`);
         window.renderApp();
       }

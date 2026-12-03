@@ -10,27 +10,38 @@ import { showToast } from '../utils/toast.js';
 import { animateSpin } from '../utils/animations.js';
 import { triggerDownloadWithMotion } from '../utils/fileMotion.js';
 
-export function mergeActivitiesSmartly(localActs, remoteActs) {
+function buildActKey(a) {
+  const cleanTitle = (a?.title || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  return cleanTitle + '_' + (a?.date || '').trim();
+}
+
+export function mergeActivitiesSmartly(localActs, remoteActs, deletedIds = []) {
   if (!Array.isArray(localActs)) localActs = [];
   if (!Array.isArray(remoteActs)) remoteActs = [];
+  const deletedSet = new Set(Array.isArray(deletedIds) ? deletedIds.map(String) : []);
 
-  // Loại bỏ giải test Cờ Vây nếu có từ bất kỳ nguồn nào
-  localActs = localActs.filter(a => !(a.title || '').toLowerCase().includes('cờ vây'));
-  remoteActs = remoteActs.filter(a => !(a.title || '').toLowerCase().includes('cờ vây'));
+  const shouldKeep = (a) => {
+    if (!a) return false;
+    if ((a.title || '').toLowerCase().includes('cờ vây')) return false;
+    if (a.id && deletedSet.has(String(a.id))) return false;
+    const key = buildActKey(a);
+    if (key && deletedSet.has(key)) return false;
+    return true;
+  };
+
+  localActs = localActs.filter(shouldKeep);
+  remoteActs = remoteActs.filter(shouldKeep);
 
   const merged = [...remoteActs];
   const seen = new Set();
 
   remoteActs.forEach(a => {
     if (a.id) seen.add(String(a.id));
-    const cleanTitle = (a.title || '').toLowerCase().replace(/\s+/g, ' ').trim();
-    const key = cleanTitle + '_' + (a.date || '').trim();
-    seen.add(key);
+    seen.add(buildActKey(a));
   });
 
   localActs.forEach(l => {
-    const cleanTitle = (l.title || '').toLowerCase().replace(/\s+/g, ' ').trim();
-    const key = cleanTitle + '_' + (l.date || '').trim();
+    const key = buildActKey(l);
     const idStr = l.id ? String(l.id) : null;
     if (!seen.has(key) && (!idStr || !seen.has(idStr))) {
       merged.push(l);
@@ -49,11 +60,13 @@ export async function pushToGoogleSheet(isManual = false) {
   }
 
   state.syncStatus = 'syncing';
+  state.lastLocalSaveAt = Date.now();
   if (window.renderSyncPill) window.renderSyncPill();
 
   const payload = {
     action: 'save_all',
     activities: state.activities,
+    deletedActivityIds: state.deletedActivityIds || [],
     clubs: state.clubs,
     schedules: state.schedules,
     facilities: state.facilities,
@@ -89,6 +102,11 @@ export async function pushToGoogleSheet(isManual = false) {
 }
 
 export async function pullFromGoogleSheet(silent = false) {
+  // Không kéo dữ liệu nền đè lên khi vừa mới chỉnh sửa/xóa cục bộ hoặc đang đếm ngược hoàn tác xóa
+  if (silent && ((Date.now() - (state.lastLocalSaveAt || 0) < 8000) || (typeof window !== 'undefined' && window._hasPendingUndoDelete))) {
+    return;
+  }
+
   if (!state.apiUrl) {
     state.apiUrl = DEFAULT_API_URL;
     lsSet('tk_api_url', DEFAULT_API_URL);
@@ -111,11 +129,14 @@ export async function pullFromGoogleSheet(silent = false) {
     const res = await resp.json();
     if ((res.status === 'success' || res.success) && res.data) {
       const oldLen = (state.activities || []).length;
-      const oldChecksum = JSON.stringify((state.activities || []).map(a => a.id + (a.status || '') + (a.reportStatus || '') + (a.participants || '')));
+      const oldChecksum = JSON.stringify((state.activities || []).map(a => a.id + (a.title || '') + (a.status || '') + (a.reportStatus || '') + (a.participants || '') + (a.totalMedals || 0)));
       const remoteActs = (res.data.activities && Array.isArray(res.data.activities)) ? res.data.activities : [];
+      const remoteDeleted = Array.isArray(res.data.deletedActivityIds) ? res.data.deletedActivityIds : [];
+      const mergedDeleted = Array.from(new Set([...(state.deletedActivityIds || []).map(String), ...remoteDeleted.map(String)]));
+      state.deletedActivityIds = mergedDeleted;
       
-      // Hợp nhất thông minh dữ liệu cục bộ và dữ liệu Google Drive
-      const mergedActs = mergeActivitiesSmartly(state.activities, remoteActs);
+      // Hợp nhất thông minh dữ liệu cục bộ và dữ liệu Google Drive (loại bỏ vĩnh viễn các giải đã xóa)
+      const mergedActs = mergeActivitiesSmartly(state.activities, remoteActs, mergedDeleted);
       state.activities = mergedActs;
 
       if (res.data.clubs && Array.isArray(res.data.clubs)) state.clubs = res.data.clubs;
@@ -130,18 +151,21 @@ export async function pullFromGoogleSheet(silent = false) {
 
       // Cập nhật localStorage
       lsSet('tk_activities', state.activities);
+      lsSet('tk_deleted_activity_ids', state.deletedActivityIds);
       lsSet('tk_clubs', state.clubs);
       lsSet('tk_schedules', state.schedules);
       lsSet('tk_facilities', state.facilities);
       lsSet('tk_budget', state.budgetItems);
       lsSet('tk_saved_reports', state.savedReports);
 
-      // Nếu có giải cục bộ chưa có trên Sheet, tự động đồng bộ ngược lên Drive
-      if (mergedActs.length > remoteActs.length) {
+      // Nếu có giải mới cục bộ hoặc Drive còn chứa giải đã xóa -> đồng bộ ngược lên Drive ngay
+      const deletedSet = new Set(mergedDeleted);
+      const remoteHadDeleted = remoteActs.some(a => (a.id && deletedSet.has(String(a.id))) || deletedSet.has(buildActKey(a)));
+      if (mergedActs.length > remoteActs.length || remoteHadDeleted) {
         pushToGoogleSheet(false);
       }
 
-      const newChecksum = JSON.stringify((state.activities || []).map(a => a.id + (a.status || '') + (a.reportStatus || '') + (a.participants || '')));
+      const newChecksum = JSON.stringify((state.activities || []).map(a => a.id + (a.title || '') + (a.status || '') + (a.reportStatus || '') + (a.participants || '') + (a.totalMedals || 0)));
       const hasActualChanges = (mergedActs.length !== oldLen) || (oldChecksum !== newChecksum);
 
       if (!silent) {
@@ -202,7 +226,7 @@ export function exportAllExcel() {
     filename: fileName,
     ext: 'xlsx',
     title: 'Xuất Sổ Bộ Thể Thao (Excel)',
-    subtitle: 'Đang trích xuất toàn bộ 30 giải đấu, danh sách CLB và kinh phí...',
+    subtitle: `Đang trích xuất toàn bộ ${state.activities.length} giải đấu, danh sách CLB và kinh phí...`,
     estimatedSize: '45 KB',
     onExecute: () => {
       try {

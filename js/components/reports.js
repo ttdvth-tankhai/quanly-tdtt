@@ -4,19 +4,24 @@
 
 import { state, saveAll } from '../state.js';
 import { showToast } from '../utils/toast.js';
-import { getReportRange, getReportData, getPeriodTitle, getPeriodSubtitle, exportDocxFile } from '../services/docExport.js';
+import { getReportRange, getReportData, getPeriodTitle, getPeriodSubtitle, exportDocxFile, formatMedalsClearText, getNextReportNumberInfo } from '../services/docExport.js';
 import { getAvailableYears, formatDateVN } from '../utils/formatters.js';
+import { pullFromGoogleSheet } from '../services/googleSync.js';
+import { openConfirmDialog } from '../utils/confirmDialog.js';
+import { triggerSafeDelete } from '../utils/undoToast.js';
+import { animateModalOpen } from '../utils/animations.js';
 
     export function renderReports() {
       const sub = state.reportSubTab || 'document';
       const availableYears = getAvailableYears();
 
-      // Số báo cáo tiếp theo tự động
-      const maxRepNum = state.savedReports.reduce((m, r) => Math.max(m, parseInt(r.reportNumber) || 0), 0);
-      const nextReportNum = String(maxRepNum + 1).padStart(2, '0');
-      const nextReportCode = state.reportMode === 'party' ? `${nextReportNum}/BC-CB` : `${nextReportNum}/BC-TDTT`;
+      // Số báo cáo tiếp theo tự động theo từng thể thức (Nhà nước / Chi bộ) và theo năm
+      const nextInfo = getNextReportNumberInfo(state.reportMode, state.reportYear);
+      const nextReportCode = nextInfo.code;
 
-      let activeRep = state.savedReports.find(r => r.id === state.activeReportId) || state.savedReports[0];
+      let activeRep = state.isViewingSavedReport
+        ? (state.savedReports || []).find(r => r.id === state.activeReportId)
+        : null;
 
       const activeSchedCount = (state.telegramSchedules || []).filter(s => s.enabled).length;
       const totalSchedCount = (state.telegramSchedules || []).length;
@@ -70,8 +75,41 @@ import { getAvailableYears, formatDateVN } from '../utils/formatters.js';
 
     export function setReportFilter(key, val) {
       state[key] = val;
+      state.isViewingSavedReport = false;
       saveAll();
       window.renderApp();
+    }
+
+    export function draftNewReport() {
+      state.isViewingSavedReport = false;
+      state.activeReportId = null;
+      window.renderApp();
+    }
+
+    export async function refreshReportData() {
+      const btn = document.getElementById('btnRefreshReportData');
+      if (btn) {
+        btn.disabled = true;
+        btn.classList.add('opacity-70');
+      }
+      try {
+        if (state.apiUrl) {
+          await pullFromGoogleSheet(true);
+        }
+        const repPane = document.getElementById('tabPane_bao-cao');
+        if (repPane) {
+          repPane.innerHTML = renderReports();
+        } else {
+          window.renderApp();
+        }
+        showToast('Đã cập nhật dữ liệu mới', 'Báo cáo đã tổng hợp lại toàn bộ số liệu giải đấu mới nhất.');
+      } finally {
+        const b = document.getElementById('btnRefreshReportData');
+        if (b) {
+          b.disabled = false;
+          b.classList.remove('opacity-70');
+        }
+      }
     }
 
         export function renderReportDocumentView(rep, nextCode, availableYears) {
@@ -219,15 +257,25 @@ import { getAvailableYears, formatDateVN } from '../utils/formatters.js';
 
             </div>
 
-            <!-- Row 3: Chu kỳ tính ngày & Cơ chế tự động rà soát chuyển tiếp -->
+            <!-- Row 3: Chu kỳ tính ngày & Nút cập nhật dữ liệu mới -->
             <div class="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 text-[11px] flex-wrap">
               <div class="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
                 <span class="material-symbols-outlined text-[15px] ${!isParty ? 'text-sky-600' : 'text-rose-600'}">event_note</span>
                 <span><b>Chu kỳ tính số liệu:</b> ${!isParty ? `Từ ngày <b>${formatDateVN(range.startDate)}</b> đến ngày <b>${formatDateVN(range.endDate)}</b> (Chu kỳ từ 10 tháng trước đến 10 tháng này)` : `Từ ngày <b>${formatDateVN(range.startDate)}</b> đến ngày <b>${formatDateVN(range.endDate)}</b> (Chu kỳ trọn tháng từ 01 đến cuối tháng)`}</span>
               </div>
-              <div class="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-1 rounded-xl border border-emerald-200/80 dark:border-emerald-800">
-                <span class="material-symbols-outlined text-[14px]">auto_mode</span>
-                <span>Tự động rà soát: Hoạt động kỳ trước chưa báo cáo được chuyển sang kỳ này</span>
+              <div class="flex items-center gap-2 flex-wrap">
+                ${rep ? `
+                  <div class="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200">
+                    <span>Đang xem bản lưu: <b>${rep.code}</b></span>
+                    <button type="button" onclick="draftNewReport()" class="underline font-bold hover:text-amber-950 dark:hover:text-white cursor-pointer">
+                      Soạn số mới (${nextCode})
+                    </button>
+                  </div>
+                ` : ''}
+                <button id="btnRefreshReportData" type="button" onclick="refreshReportData()" class="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/70 px-3 py-1 rounded-xl border border-emerald-200/80 dark:border-emerald-800 font-bold transition-all btn-press cursor-pointer" title="Lấy dữ liệu mới nhất từ hệ thống và Google Drive để tổng hợp lại báo cáo">
+                  <span class="material-symbols-outlined text-[14px]">sync</span>
+                  <span>Cập nhật dữ liệu mới</span>
+                </button>
               </div>
             </div>
 
@@ -290,14 +338,17 @@ import { getAvailableYears, formatDateVN } from '../utils/formatters.js';
                   
                   <div class="pl-3 mt-2 space-y-2 border-l-2 border-slate-200">
                     <p class="font-bold text-slate-800">1. Công tác tổ chức các hoạt động TDTT tại cơ sở (Cấp phường):</p>
-                    ${sec1.length ? sec1.map(a => `
-                      <p class="text-[13px]">• Giải/hoạt động: <b>${a.title}</b> (Ngày ${a.date}) - Quy mô: <b>${a.participants} VĐV</b>. ${a.achievementNote ? `Ghi chú: <i>${a.achievementNote}</i>` : ''}</p>
-                    `).join('') : '<p class="text-[13px] italic text-slate-500">• Trong kỳ không có hoạt động mới phát sinh ở mục này.</p>'}
+                    ${sec1.length ? sec1.map(a => {
+                      const medalTxt = formatMedalsClearText(a);
+                      return `<p class="text-[13px]">• Giải/hoạt động: <b>${a.title}</b>, ngày ${a.date} tại ${a.location} - Quy mô: <b>${a.participants} ${a.participantsUnit || 'VĐV'}</b>${medalTxt ? `, đạt <b>${medalTxt}</b>` : ''}.${a.achievementNote ? ` Ghi chú: <i>${a.achievementNote}</i>.` : ''}</p>`;
+                    }).join('') : '<p class="text-[13px] italic text-slate-500">• Trong kỳ không có hoạt động mới phát sinh ở mục này.</p>'}
 
                     <p class="font-bold text-slate-800 pt-1">2. Công tác TDTT thanh thiếu nhi & tham gia các giải Đại hội (Cấp thành phố):</p>
-                    ${sec2.length ? sec2.map(a => `
-                      <p class="text-[13px]">• Tham gia giải: <b>${a.title}</b> (Ngày ${a.date}) - VĐV: <b>${a.participants}</b> - Đạt: <b>${a.totalMedals} HC</b> (${a.goldMedals || 0}V, ${a.silverMedals || 0}B, ${a.bronzeMedals || 0}Đ). ${a.achievementNote ? `Điểm nhấn: <i>${a.achievementNote}</i>` : ''}</p>
-                    `).join('') : '<p class="text-[13px] italic text-slate-500">• Duy trì tập luyện, chuẩn bị lực lượng cho các giải thi đấu sắp tới.</p>'}
+                    ${sec2.length ? sec2.map(a => {
+                      const medalTxt = formatMedalsClearText(a);
+                      return `<p class="text-[13px]">• Tham gia giải: <b>${a.title}</b>, ngày ${a.date} - VĐV: <b>${a.participants} ${a.participantsUnit || 'VĐV'}</b>${medalTxt ? ` - Đạt: <b>${medalTxt}</b>` : ''}.${a.achievementNote ? ` Điểm nhấn: <i>${a.achievementNote}</i>.` : ''}</p>`;
+                    }).join('') : '<p class="text-[13px] italic text-slate-500">• Duy trì tập luyện, chuẩn bị lực lượng cho các giải thi đấu sắp tới.</p>'}
+                    ${totalMedals > 0 ? `<p class="text-[13px] font-semibold text-slate-800 pt-1">• Tổng thành tích huy chương trong kỳ: <b>${totalMedals} huy chương các loại</b>, gồm <b>${totalGold} Huy chương Vàng, ${totalSilver} Huy chương Bạc, ${totalBronze} Huy chương Đồng</b>.</p>` : ''}
                   </div>
                 </div>
 
@@ -374,9 +425,10 @@ import { getAvailableYears, formatDateVN } from '../utils/formatters.js';
                     Trong ${periodSubtitle}, Bộ phận TDTT đã chủ động tham mưu và phối hợp tổ chức tốt các hoạt động thể thao quần chúng trên địa bàn:
                   </p>
                   <div class="pl-3 mt-1.5 space-y-1.5 border-l-2 border-slate-200">
-                    ${sec1.length ? sec1.map(a => `
-                      <p class="text-[13px]">• <b>${a.title}</b> (Ngày ${a.date}) tại ${a.location}: Quy mô <b>${a.participants} ${a.participantsUnit || 'VĐV'}</b> tham gia sôi nổi. ${a.achievementNote ? `Kết quả: <i>${a.achievementNote}</i>` : ''}</p>
-                    `).join('') : '<p class="text-[13px] italic text-slate-500">• Trong kỳ duy trì hoạt động rèn luyện thường xuyên của nhân dân tại các khu phố.</p>'}
+                    ${sec1.length ? sec1.map(a => {
+                      const medalTxt = formatMedalsClearText(a);
+                      return `<p class="text-[13px]">• <b>${a.title}</b>, ngày ${a.date} tại ${a.location}: Quy mô <b>${a.participants} ${a.participantsUnit || 'VĐV'}</b> tham gia sôi nổi${medalTxt ? `, đạt <b>${medalTxt}</b>` : ''}.${a.achievementNote ? ` Kết quả: <i>${a.achievementNote}</i>.` : ''}</p>`;
+                    }).join('') : '<p class="text-[13px] italic text-slate-500">• Trong kỳ duy trì hoạt động rèn luyện thường xuyên của nhân dân tại các khu phố.</p>'}
                   </div>
                 </div>
 
@@ -386,13 +438,14 @@ import { getAvailableYears, formatDateVN } from '../utils/formatters.js';
                     Tập trung tuyển chọn, tập huấn các đội tuyển thế mạnh đại diện tham gia các giải thể thao cấp thành phố và khu vực:
                   </p>
                   <div class="pl-3 mt-1.5 space-y-1.5 border-l-2 border-slate-200">
-                    ${sec2.length ? sec2.map(a => `
-                      <p class="text-[13px]">• Tham gia <b>${a.title}</b> (Ngày ${a.date}): Đoàn gồm <b>${a.participants} VĐV</b>, đạt thành tích xuất sắc <b>${a.totalMedals} huy chương</b> (${a.goldMedals || 0} Vàng, ${a.silverMedals || 0} Bạc, ${a.bronzeMedals || 0} Đồng). ${a.achievementNote ? `Điểm nhấn: <i>${a.achievementNote}</i>` : ''}</p>
-                    `).join('') : '<p class="text-[13px] italic text-slate-500">• Chuẩn bị lực lượng thanh thiếu nhi sẵn sàng tham gia các đợt thi đấu trong năm.</p>'}
+                    ${sec2.length ? sec2.map(a => {
+                      const medalTxt = formatMedalsClearText(a);
+                      return `<p class="text-[13px]">• Tham gia <b>${a.title}</b>, ngày ${a.date}: Đoàn gồm <b>${a.participants} ${a.participantsUnit || 'VĐV'}</b>${medalTxt ? `, đạt thành tích <b>${medalTxt}</b>` : ''}.${a.achievementNote ? ` Điểm nhấn: <i>${a.achievementNote}</i>.` : ''}</p>`;
+                    }).join('') : '<p class="text-[13px] italic text-slate-500">• Chuẩn bị lực lượng thanh thiếu nhi sẵn sàng tham gia các đợt thi đấu trong năm.</p>'}
                   </div>
                   ${totalMedals > 0 ? `
                     <p class="mt-2 text-slate-800 font-semibold bg-amber-50 p-2.5 rounded-lg border border-amber-200 text-[12.5px]">
-                      ★ Tổng thành tích đạt được trong kỳ: <b>${totalMedals} huy chương các loại</b> (${totalGold} HCV, ${totalSilver} HCB, ${totalBronze} HCĐ).
+                      ★ Tổng thành tích đạt được trong kỳ: <b>${totalMedals} huy chương các loại</b>, gồm <b>${totalGold} Huy chương Vàng, ${totalSilver} Huy chương Bạc, ${totalBronze} Huy chương Đồng</b>.
                     </p>
                   ` : ''}
                 </div>
@@ -432,21 +485,21 @@ import { getAvailableYears, formatDateVN } from '../utils/formatters.js';
     }
 
     export function saveCurrentReportToRegistry() {
-      const maxRepNum = state.savedReports.reduce((m, r) => Math.max(m, parseInt(r.reportNumber) || 0), 0);
-      const nextNum = maxRepNum + 1;
-      const numStr = String(nextNum).padStart(2, '0');
+      const nextInfo = getNextReportNumberInfo(state.reportMode, state.reportYear);
       const isParty = state.reportMode === 'party';
-      const code = isParty ? `${numStr}/BC-CB` : `${numStr}/BC-TDTT`;
 
       const list = getReportData();
       const newRep = {
         id: 'rep-' + Date.now(),
-        reportNumber: nextNum,
-        code: code,
+        reportNumber: nextInfo.nextNum,
+        code: nextInfo.code,
         title: `Báo cáo ${isParty ? 'nhiệm vụ Đảng viên' : 'công tác Thể dục Thể thao'} ${getPeriodSubtitle()}`,
         reportDate: new Date().toLocaleDateString('vi-VN'),
         year: String(state.reportYear),
         period: state.reportPeriod,
+        month: state.reportMonth,
+        quarter: state.reportQuarter,
+        half: state.reportHalf,
         mode: state.reportMode,
         author: 'Trần Quốc Được',
         position: isParty ? 'Đảng viên' : 'Cán bộ Trung tâm Dịch vụ tổng hợp',
@@ -460,8 +513,9 @@ import { getAvailableYears, formatDateVN } from '../utils/formatters.js';
 
       state.savedReports.unshift(newRep);
       state.activeReportId = newRep.id;
-      saveAll();
-      showToast('Đã lưu vào Sổ', `Đã lưu báo cáo số ${newRep.code} vào Sổ lưu trữ.`);
+      state.isViewingSavedReport = true;
+      saveAll(true);
+      showToast('Đã lưu vào Sổ', `Đã lưu báo cáo số ${newRep.code} vào Sổ lưu trữ (Số tiếp theo sẽ là ${getNextReportNumberInfo(state.reportMode, state.reportYear).code}).`);
       window.renderApp();
     }
 
@@ -516,31 +570,45 @@ import { getAvailableYears, formatDateVN } from '../utils/formatters.js';
     }
 
     export function viewReport(repId) {
+      const rep = (state.savedReports || []).find(r => r.id === repId);
       state.activeReportId = repId;
+      state.isViewingSavedReport = true;
+      if (rep) {
+        if (rep.mode) state.reportMode = rep.mode;
+        if (rep.period) state.reportPeriod = rep.period;
+        if (rep.year) state.reportYear = parseInt(rep.year) || state.reportYear;
+        if (rep.month) state.reportMonth = parseInt(rep.month) || state.reportMonth;
+        if (rep.quarter) state.reportQuarter = parseInt(rep.quarter) || state.reportQuarter;
+        if (rep.half) state.reportHalf = parseInt(rep.half) || state.reportHalf;
+      }
       state.reportSubTab = 'document';
       window.renderApp();
     }
 
     export function createNewReportPrompt() {
-      const maxRepNum = state.savedReports.reduce((m, r) => Math.max(m, parseInt(r.reportNumber) || 0), 0);
-      const nextNum = maxRepNum + 1;
-      const numStr = String(nextNum).padStart(2, '0');
+      const targetYear = String(state.reportYear || new Date().getFullYear());
+      const nextInfo = getNextReportNumberInfo(state.reportMode, targetYear);
       const isParty = state.reportMode === 'party';
       const newRep = {
         id: 'rep-' + Date.now(),
-        reportNumber: nextNum,
-        code: isParty ? `${numStr}/BC-CB` : `${numStr}/BC-TDTT`,
-        title: `Báo cáo ${isParty ? 'nhiệm vụ đảng viên' : 'công tác phát triển TDTT'} năm ${new Date().getFullYear()}`,
+        reportNumber: nextInfo.nextNum,
+        code: nextInfo.code,
+        title: `Báo cáo ${isParty ? 'nhiệm vụ đảng viên' : 'công tác phát triển TDTT'} ${getPeriodSubtitle()}`,
         reportDate: new Date().toLocaleDateString('vi-VN'),
-        year: String(state.selectedYear === 'all' ? new Date().getFullYear() : state.selectedYear),
-        quarter: 'all',
+        year: targetYear,
+        period: state.reportPeriod,
+        month: state.reportMonth,
+        quarter: state.reportQuarter,
+        half: state.reportHalf,
+        mode: state.reportMode,
         author: 'Trần Quốc Được',
         position: isParty ? 'Đảng viên' : 'Cán bộ Trung tâm Dịch vụ tổng hợp',
         createdAt: new Date().toISOString()
       };
       state.savedReports.unshift(newRep);
       state.activeReportId = newRep.id;
-      saveAll();
+      state.isViewingSavedReport = true;
+      saveAll(true);
       showToast('Đã tạo báo cáo mới', `Đã thêm báo cáo số ${newRep.code} vào Sổ.`);
       window.renderApp();
     }
@@ -552,6 +620,7 @@ import { getAvailableYears, formatDateVN } from '../utils/formatters.js';
     export function editReportModal(repId) {
       const rep = state.savedReports.find(r => r.id === repId);
       if (!rep) return;
+      const repSuffix = (rep.mode === 'party' || String(rep.code).includes('BC-CB')) ? 'BC-CB' : 'BC-TDTT';
 
       const modal = document.createElement('div');
       modal.id = 'modalContainer';
@@ -583,10 +652,11 @@ import { getAvailableYears, formatDateVN } from '../utils/formatters.js';
         </div>
       `;
       document.body.appendChild(modal);
+      animateModalOpen();
 
       document.getElementById('edit_rep_num')?.addEventListener('input', function() {
         const val = String(this.value).padStart(2, '0');
-        document.getElementById('edit_rep_code').value = `${val}/BC-TTDVTH`;
+        document.getElementById('edit_rep_code').value = `${val}/${repSuffix}`;
       });
     }
 
@@ -597,7 +667,7 @@ import { getAvailableYears, formatDateVN } from '../utils/formatters.js';
         rep.reportNumber = parseInt(document.getElementById('edit_rep_num').value) || rep.reportNumber;
         rep.code = document.getElementById('edit_rep_code').value.trim();
         rep.title = document.getElementById('edit_rep_title').value.trim();
-        saveAll();
+        saveAll(true);
         window.closeModal();
         showToast('Đã cập nhật báo cáo', `Báo cáo số ${rep.code} đã được chỉnh sửa.`);
         window.renderApp();
@@ -605,16 +675,51 @@ import { getAvailableYears, formatDateVN } from '../utils/formatters.js';
     }
 
     export function deleteReport(repId) {
-      const rep = state.savedReports.find(r => r.id === repId);
-      if (confirm(`Bạn có chắc chắn muốn xóa báo cáo "${rep ? rep.code : ''}" khỏi Sổ lưu trữ?`)) {
-        state.savedReports = state.savedReports.filter(r => r.id !== repId);
-        if (state.activeReportId === repId && state.savedReports.length) {
-          state.activeReportId = state.savedReports[0].id;
-        }
-        saveAll();
-        showToast('Đã xóa báo cáo', 'Báo cáo đã được xóa khỏi sổ.');
-        window.renderApp();
+      if (typeof window.requireAdminElevation === 'function' && !state.isAdminElevated) {
+        return window.requireAdminElevation(() => deleteReport(repId), 'xóa báo cáo lưu trữ');
       }
+      const rep = state.savedReports.find(r => r.id === repId);
+      if (!rep) return;
+
+      openConfirmDialog({
+        title: 'Xác Nhận Xóa Báo Cáo',
+        message: 'Đồng chí có chắc chắn muốn xóa báo cáo này khỏi Sổ lưu trữ?',
+        detail: `${rep.code || ''} • ${rep.title || ''}`,
+        confirmText: 'Xóa báo cáo',
+        cancelText: 'Giữ lại',
+        variant: 'danger',
+        icon: 'delete_forever',
+        onConfirm: () => {
+          const removedIndex = state.savedReports.findIndex(r => r.id === repId);
+          const wasViewing = state.activeReportId === repId;
+          state.savedReports = state.savedReports.filter(r => r.id !== repId);
+          if (wasViewing) {
+            state.activeReportId = null;
+            state.isViewingSavedReport = false;
+          }
+          saveAll(true);
+          window.renderApp();
+
+          triggerSafeDelete({
+            itemName: rep.code || 'Báo cáo',
+            duration: 5000,
+            onUndo: () => {
+              state.savedReports.splice(Math.max(0, removedIndex), 0, rep);
+              if (wasViewing) {
+                state.activeReportId = rep.id;
+                state.isViewingSavedReport = true;
+              }
+              saveAll(true);
+              showToast('Đã phục hồi', `Đã khôi phục báo cáo số "${rep.code}".`);
+              window.renderApp();
+            },
+            onCommit: () => {
+              saveAll(true);
+              showToast('Đã xóa vĩnh viễn', `Báo cáo số "${rep.code}" đã được xóa khỏi sổ.`, 'info');
+            }
+          });
+        }
+      });
     }
 
     export function printReport() {

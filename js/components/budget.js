@@ -6,6 +6,7 @@ import { state, saveAll } from '../state.js';
 import { showToast } from '../utils/toast.js';
 import { formatVNCurrency, normalizeTitle } from '../utils/formatters.js';
 import { triggerSafeDelete } from '../utils/undoToast.js';
+import { openConfirmDialog } from '../utils/confirmDialog.js';
 
     export function renderBudget() {
       const items = state.budgetItems;
@@ -238,26 +239,39 @@ import { triggerSafeDelete } from '../utils/undoToast.js';
     }
 
     export function confirmDeleteBudgetItem(id) {
+      if (typeof window.requireAdminElevation === 'function' && !state.isAdminElevated) {
+        return window.requireAdminElevation(() => confirmDeleteBudgetItem(id), 'xóa mục kinh phí');
+      }
       const b = state.budgetItems.find(item => item.id === id);
       if (!b) return;
 
-      const removedIndex = state.budgetItems.findIndex(item => item.id === id);
-      state.budgetItems = state.budgetItems.filter(item => item.id !== id);
-      saveAll();
-      window.renderApp();
-
-      triggerSafeDelete({
-        itemName: b.tournamentName || 'Mục kinh phí',
-        duration: 5000,
-        onUndo: () => {
-          state.budgetItems.splice(removedIndex, 0, b);
-          saveAll();
-          showToast('Đã phục hồi', `Đã khôi phục hạng mục kinh phí "${b.tournamentName}".`);
+      openConfirmDialog({
+        title: 'Xác Nhận Xóa Mục Kinh Phí',
+        message: 'Đồng chí có chắc chắn muốn xóa hạng mục kinh phí này khỏi sổ quyết toán?',
+        detail: `${b.code || ''} • ${b.title || b.tournamentName || 'Mục kinh phí'}`,
+        confirmText: 'Xóa khoản chi',
+        cancelText: 'Giữ lại',
+        variant: 'danger',
+        onConfirm: () => {
+          const removedIndex = state.budgetItems.findIndex(item => item.id === id);
+          state.budgetItems = state.budgetItems.filter(item => item.id !== id);
+          saveAll(true);
           window.renderApp();
-        },
-        onCommit: () => {
-          saveAll();
-          showToast('Đã xóa vĩnh viễn', `Đã xóa hạng mục kinh phí "${b.tournamentName}".`, 'info');
+
+          triggerSafeDelete({
+            itemName: b.title || b.tournamentName || 'Mục kinh phí',
+            duration: 5000,
+            onUndo: () => {
+              state.budgetItems.splice(Math.max(0, removedIndex), 0, b);
+              saveAll(true);
+              showToast('Đã phục hồi', `Đã khôi phục hạng mục kinh phí "${b.title || b.tournamentName || 'khoản chi'}".`);
+              window.renderApp();
+            },
+            onCommit: () => {
+              saveAll(true);
+              showToast('Đã xóa vĩnh viễn', `Đã xóa hạng mục kinh phí "${b.title || b.tournamentName || 'khoản chi'}".`, 'info');
+            }
+          });
         }
       });
     }

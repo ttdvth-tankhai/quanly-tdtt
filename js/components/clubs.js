@@ -7,6 +7,7 @@ import { state, saveAll } from '../state.js';
 import { showToast } from '../utils/toast.js';
 import { getSportBadge } from '../utils/sportBadges.js';
 import { triggerSafeDelete } from '../utils/undoToast.js';
+import { openConfirmDialog } from '../utils/confirmDialog.js';
 
     export function renderClubs() {
       return `
@@ -195,26 +196,39 @@ import { triggerSafeDelete } from '../utils/undoToast.js';
     }
 
     export function confirmDeleteClub(id) {
+      if (typeof window.requireAdminElevation === 'function' && !state.isAdminElevated) {
+        return window.requireAdminElevation(() => confirmDeleteClub(id), 'xóa câu lạc bộ');
+      }
       const c = state.clubs.find(item => item.id === id);
       if (!c) return;
 
-      const removedIndex = state.clubs.findIndex(item => item.id === id);
-      state.clubs = state.clubs.filter(item => item.id !== id);
-      saveAll();
-      window.renderApp();
-
-      triggerSafeDelete({
-        itemName: c.name || 'Câu lạc bộ',
-        duration: 5000,
-        onUndo: () => {
-          state.clubs.splice(removedIndex, 0, c);
-          saveAll();
-          showToast('Đã phục hồi', `Đã khôi phục CLB "${c.name}".`);
+      openConfirmDialog({
+        title: 'Xác Nhận Xóa Câu Lạc Bộ',
+        message: 'Đồng chí có chắc chắn muốn xóa câu lạc bộ này khỏi danh sách quản lý?',
+        detail: `${c.code || ''} • ${c.name}`,
+        confirmText: 'Xóa CLB',
+        cancelText: 'Giữ lại',
+        variant: 'danger',
+        onConfirm: () => {
+          const removedIndex = state.clubs.findIndex(item => item.id === id);
+          state.clubs = state.clubs.filter(item => item.id !== id);
+          saveAll(true);
           window.renderApp();
-        },
-        onCommit: () => {
-          saveAll();
-          showToast('Đã xóa vĩnh viễn', `Đã xóa câu lạc bộ "${c.name}".`, 'info');
+
+          triggerSafeDelete({
+            itemName: c.name || 'Câu lạc bộ',
+            duration: 5000,
+            onUndo: () => {
+              state.clubs.splice(Math.max(0, removedIndex), 0, c);
+              saveAll(true);
+              showToast('Đã phục hồi', `Đã khôi phục CLB "${c.name}".`);
+              window.renderApp();
+            },
+            onCommit: () => {
+              saveAll(true);
+              showToast('Đã xóa vĩnh viễn', `Đã xóa câu lạc bộ "${c.name}".`, 'info');
+            }
+          });
         }
       });
     }

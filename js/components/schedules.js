@@ -6,6 +6,8 @@ import { normalizeTitle } from '../utils/formatters.js';
 
 import { state, saveAll } from '../state.js';
 import { showToast } from '../utils/toast.js';
+import { openConfirmDialog } from '../utils/confirmDialog.js';
+import { triggerSafeDelete } from '../utils/undoToast.js';
 
     export function renderSchedules() {
       return `
@@ -147,12 +149,41 @@ import { showToast } from '../utils/toast.js';
     }
 
     export function confirmDeleteSchedule(id) {
-      if (confirm('Bạn có chắc chắn muốn xóa lịch sinh hoạt này?')) {
-        state.schedules = state.schedules.filter(s => s.id !== id);
-        saveAll();
-        showToast('Đã xóa', 'Lịch sinh hoạt đã được xóa.');
-        window.renderApp();
+      if (typeof window.requireAdminElevation === 'function' && !state.isAdminElevated) {
+        return window.requireAdminElevation(() => confirmDeleteSchedule(id), 'xóa lịch sinh hoạt');
       }
+      const sched = state.schedules.find(s => s.id === id);
+      if (!sched) return;
+
+      openConfirmDialog({
+        title: 'Xác Nhận Xóa Lịch Sinh Hoạt',
+        message: 'Đồng chí có chắc chắn muốn xóa khung giờ sinh hoạt CLB này?',
+        detail: `${sched.clubName || ''} • ${sched.days || ''}`,
+        confirmText: 'Xóa lịch tập',
+        cancelText: 'Giữ lại',
+        variant: 'danger',
+        onConfirm: () => {
+          const removedIndex = state.schedules.findIndex(s => s.id === id);
+          state.schedules = state.schedules.filter(s => s.id !== id);
+          saveAll(true);
+          window.renderApp();
+
+          triggerSafeDelete({
+            itemName: sched.clubName || 'Lịch sinh hoạt',
+            duration: 5000,
+            onUndo: () => {
+              state.schedules.splice(Math.max(0, removedIndex), 0, sched);
+              saveAll(true);
+              showToast('Đã phục hồi', `Đã khôi phục lịch sinh hoạt "${sched.clubName}".`);
+              window.renderApp();
+            },
+            onCommit: () => {
+              saveAll(true);
+              showToast('Đã xóa vĩnh viễn', `Đã xóa lịch sinh hoạt "${sched.clubName}".`, 'info');
+            }
+          });
+        }
+      });
     }
 
 

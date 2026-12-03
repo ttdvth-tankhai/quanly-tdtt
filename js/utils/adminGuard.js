@@ -1,5 +1,5 @@
 // ==============================================================================
-// MODULE: ADMIN ELEVATION & PERMISSION GUARD (MÃ PIN 123123)
+// MODULE: ADMIN ELEVATION & PERMISSION GUARD (MÃ PIN 000000)
 // Quản lý quyền Quản trị viên tối cao:
 // - Yêu cầu xác thực mã PIN trước khi Thêm / Sửa / Xóa dữ liệu lần đầu
 // - Duy trì quyền quản trị trong suốt phiên làm việc cho đến khi Khóa màn hình
@@ -42,7 +42,7 @@ export function requireAdminElevation(actionCallback, actionLabel = 'thao tác n
     window.openPinVerifyModal({
       title: 'XÁC THỰC QUYỀN QUẢN TRỊ',
       subtitle: `Vui lòng nhập mã PIN 6 chữ số để mở khóa quyền ${actionLabel}`,
-      expectedPin: '123123',
+      expectedPin: '000000',
       onSuccess: () => {
         state.isAdminElevated = true;
         lsSet('tk_admin_elevated', true);
@@ -85,7 +85,7 @@ export function lockAdminScreen(isAuto = false) {
     window.openPinVerifyModal({
       title: 'MÀN HÌNH ĐÃ KHÓA BẢO VỆ',
       subtitle: 'Nhập mã PIN 6 chữ số để tiếp tục làm việc',
-      expectedPin: '123123',
+      expectedPin: '000000',
       onSuccess: () => {
         state.isAdminElevated = true;
         lsSet('tk_admin_elevated', true);

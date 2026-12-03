@@ -83,49 +83,54 @@ export     function getReportRange(opts = {}) {
     }
 
 
+export function formatMedalsClearText(act) {
+      if (!act) return '';
+      const gold = parseInt(act.goldMedals) || 0;
+      const silver = parseInt(act.silverMedals) || 0;
+      const bronze = parseInt(act.bronzeMedals) || 0;
+      const total = parseInt(act.totalMedals) || (gold + silver + bronze);
+      if (total <= 0) return '';
+
+      const parts = [];
+      if (gold > 0) parts.push(`${gold} Huy chương Vàng`);
+      if (silver > 0) parts.push(`${silver} Huy chương Bạc`);
+      if (bronze > 0) parts.push(`${bronze} Huy chương Đồng`);
+
+      if (parts.length > 0) return parts.join(', ');
+      return `${total} huy chương`;
+    }
+
+export function getNextReportNumberInfo(mode = state.reportMode, year = state.reportYear) {
+      const normalizedMode = mode === 'party' ? 'party' : 'state';
+      const targetYear = String(year || new Date().getFullYear());
+      const matchingReports = (state.savedReports || []).filter(r => {
+        const rMode = r.mode === 'party' ? 'party' : 'state';
+        const rYear = String(r.year || targetYear);
+        return rMode === normalizedMode && rYear === targetYear;
+      });
+      const maxRepNum = matchingReports.reduce((m, r) => Math.max(m, parseInt(r.reportNumber) || 0), 0);
+      const nextNum = maxRepNum + 1;
+      const numStr = String(nextNum).padStart(2, '0');
+      const suffix = normalizedMode === 'party' ? 'BC-CB' : 'BC-TDTT';
+      return {
+        nextNum,
+        numStr,
+        suffix,
+        code: `${numStr}/${suffix}`
+      };
+    }
+
 export     function getReportData(opts = {}) {
-      const mode = opts.mode || state.reportMode || 'state';
       const range = opts.range || getReportRange(opts);
 
-      // 1. Hoạt động nằm đúng trong kỳ báo cáo
+      // Chỉ tổng hợp đúng các giải đấu/hoạt động diễn ra trong chu kỳ báo cáo từ dữ liệu mới nhất
       const list = (state.activities || []).filter(a => {
         if (!a.date) return false;
         const d = parseDateVN(a.date);
         return d && d >= range.startDate && d <= range.endDate;
-      }).map(a => ({ ...a, isCarryOver: false }));
-
-      // 2. Tự động rà soát hoạt động của kỳ trước chưa được báo cáo (Catch-up / Carry-over)
-      // Tìm các hoạt động diễn ra trước range.startDate (trong vòng 45 ngày trước)
-      const lookbackDate = new Date(range.startDate.getTime() - 45 * 24 * 60 * 60 * 1000);
-
-      // Tập hợp ID các giải đấu đã được lưu trong các báo cáo chính thức trước đó
-      const reportedActIds = new Set();
-      (state.savedReports || []).forEach(r => {
-        if (r.mode === mode && Array.isArray(r.reportedActIds)) {
-          r.reportedActIds.forEach(id => reportedActIds.add(id));
-        }
       });
 
-      const carryOverActs = (state.activities || []).filter(a => {
-        if (!a.date) return false;
-        const d = parseDateVN(a.date);
-        if (!d) return false;
-        if (d >= lookbackDate && d < range.startDate) {
-          if (!list.some(item => item.id === a.id)) {
-            if (!reportedActIds.has(a.id) || a.forceCarryOver) {
-              return true;
-            }
-          }
-        }
-        return false;
-      }).map(a => ({
-        ...a,
-        isCarryOver: true,
-        achievementNote: a.achievementNote ? `${a.achievementNote} (Bổ sung kỳ trước)` : 'Bổ sung từ kỳ trước chưa báo cáo'
-      }));
-
-      const combined = [...list, ...carryOverActs];
-      return sortActivitiesByLatest(combined);
+      return sortActivitiesByLatest(list);
     }
 
 
@@ -208,6 +213,9 @@ export     function buildReportHTMLForWord(opts = {}) {
       const today = new Date();
       const dateLine = `Tân Khai, ngày ${String(today.getDate()).padStart(2, '0')} tháng ${String(today.getMonth() + 1).padStart(2, '0')} năm ${today.getFullYear()}`;
       const fnt = "font-family:'Times New Roman',Times,serif;";
+      const repYear = opts.year || state.reportYear || today.getFullYear();
+      const activeRep = state.isViewingSavedReport ? (state.savedReports || []).find(r => r.id === state.activeReportId) : null;
+      const reportCode = opts.reportCode || (activeRep ? activeRep.code : getNextReportNumberInfo(mode, repYear).code);
 
       let headerBlock = '';
       if (isParty) {
@@ -218,7 +226,7 @@ export     function buildReportHTMLForWord(opts = {}) {
                 <div style="${fnt}font-size:12pt;font-weight:bold;line-height:1.4;">ĐẢNG BỘ PHƯỜNG TÂN KHAI</div>
                 <div style="${fnt}font-size:13pt;font-weight:bold;line-height:1.4;color:#b91c1c;">CHI BỘ TRUNG TÂM DVTH</div>
                 <div style="width:120px;height:0;border-top:1.5px solid #b91c1c;margin:4px auto;"></div>
-                <div style="${fnt}font-size:12pt;margin-top:4px;">Số: .... /BC-CB</div>
+                <div style="${fnt}font-size:12pt;margin-top:4px;">Số: ${reportCode}</div>
               </td>
               <td width="50%" align="center" valign="top" style="text-align:center;vertical-align:top;padding:0;">
                 <div style="${fnt}font-size:12pt;font-weight:bold;line-height:1.4;color:#b91c1c;">ĐẢNG CỘNG SẢN VIỆT NAM</div>
@@ -235,7 +243,7 @@ export     function buildReportHTMLForWord(opts = {}) {
                 <div style="${fnt}font-size:11pt;font-weight:bold;line-height:1.4;">TRUNG TÂM DỊCH VỤ TỔNG HỢP</div>
                 <div style="${fnt}font-size:12pt;font-weight:bold;line-height:1.4;color:#006948;">BỘ PHẬN THỂ DỤC THỂ THAO</div>
                 <div style="width:120px;height:0;border-top:1.5px solid #000;margin:4px auto;"></div>
-                <div style="${fnt}font-size:11pt;margin-top:4px;">Số: .... /BC-TDTT</div>
+                <div style="${fnt}font-size:11pt;margin-top:4px;">Số: ${reportCode}</div>
               </td>
               <td width="52%" align="center" valign="top" style="text-align:center;vertical-align:top;padding:0;">
                 <div style="${fnt}font-size:12pt;font-weight:bold;line-height:1.4;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
@@ -279,15 +287,17 @@ export     function buildReportHTMLForWord(opts = {}) {
   </p>
 
   <p class="section-title">1. Công tác tổ chức các hoạt động thể dục thể thao tại cơ sở</p>
-  ${sec1.length ? sec1.map(a => `
-    <p style="margin-left: 20px;">• ${a.title} (Ngày ${a.date}) tại ${a.location}: Quy mô khoảng <b>${a.participants} VĐV</b>. ${a.achievementNote ? `Kết quả: ${a.achievementNote}` : ''}</p>
-  `).join('') : '<p style="margin-left: 20px; font-style: italic;">• Duy trì nền nếp rèn luyện thể dục thể thao quần chúng thường xuyên tại địa bàn.</p>'}
+  ${sec1.length ? sec1.map(a => {
+    const medalTxt = formatMedalsClearText(a);
+    return `<p style="margin-left: 20px;">• ${a.title}, ngày ${a.date} tại ${a.location}: Quy mô khoảng <b>${a.participants} ${a.participantsUnit || 'VĐV'}</b>${medalTxt ? `, đạt <b>${medalTxt}</b>` : ''}.${a.achievementNote ? ` Kết quả: ${a.achievementNote}.` : ''}</p>`;
+  }).join('') : '<p style="margin-left: 20px; font-style: italic;">• Duy trì nền nếp rèn luyện thể dục thể thao quần chúng thường xuyên tại địa bàn.</p>'}
 
   <p class="section-title">2. Công tác thể thao thanh thiếu nhi và tham gia thi đấu các giải cấp thành phố</p>
-  ${sec2.length ? sec2.map(a => `
-    <p style="margin-left: 20px;">• ${a.title} (Ngày ${a.date}): Đoàn tham gia gồm <b>${a.participants} VĐV</b>, đạt <b>${a.totalMedals} huy chương</b> (${a.goldMedals || 0}V, ${a.silverMedals || 0}B, ${a.bronzeMedals || 0}Đ). ${a.achievementNote ? `Điểm nhấn: ${a.achievementNote}` : ''}</p>
-  `).join('') : '<p style="margin-left: 20px; font-style: italic;">• Chuẩn bị lực lượng thanh thiếu nhi sẵn sàng tham gia các giải sắp tới.</p>'}
-  ${totalMedals > 0 ? `<p style="margin-left: 20px;"><b>Tổng thành tích trong kỳ:</b> Đạt ${totalMedals} huy chương các loại (${totalGold} HCV, ${totalSilver} HCB, ${totalBronze} HCĐ).</p>` : ''}
+  ${sec2.length ? sec2.map(a => {
+    const medalTxt = formatMedalsClearText(a);
+    return `<p style="margin-left: 20px;">• Tham gia ${a.title}, ngày ${a.date}: Đoàn gồm <b>${a.participants} ${a.participantsUnit || 'VĐV'}</b>${medalTxt ? `, đạt <b>${medalTxt}</b>` : ''}.${a.achievementNote ? ` Điểm nhấn: ${a.achievementNote}.` : ''}</p>`;
+  }).join('') : '<p style="margin-left: 20px; font-style: italic;">• Chuẩn bị lực lượng thanh thiếu nhi sẵn sàng tham gia các giải sắp tới.</p>'}
+  ${totalMedals > 0 ? `<p style="margin-left: 20px;"><b>Tổng thành tích đạt được trong kỳ:</b> Đạt ${totalMedals} huy chương các loại, gồm ${totalGold} Huy chương Vàng, ${totalSilver} Huy chương Bạc, ${totalBronze} Huy chương Đồng.</p>` : ''}
 
   <p class="section-title">3. Đánh giá chung và phương hướng kỳ tới</p>
   <p style="margin-left: 20px;">- Nhìn chung công tác TDTT trong kỳ đã bám sát kế hoạch đề ra, phong trào thể thao quần chúng tiếp tục lan tỏa sâu rộng, chất lượng chuyên môn tại các giải đấu được nâng lên rõ rệt.</p>

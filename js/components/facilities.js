@@ -6,6 +6,7 @@ import { normalizeTitle } from '../utils/formatters.js';
 import { state, saveAll } from '../state.js';
 import { showToast } from '../utils/toast.js';
 import { triggerSafeDelete } from '../utils/undoToast.js';
+import { openConfirmDialog } from '../utils/confirmDialog.js';
 
     export function renderFacilities() {
       return `
@@ -190,26 +191,39 @@ import { triggerSafeDelete } from '../utils/undoToast.js';
     }
 
     export function confirmDeleteFacility(id) {
+      if (typeof window.requireAdminElevation === 'function' && !state.isAdminElevated) {
+        return window.requireAdminElevation(() => confirmDeleteFacility(id), 'xóa cơ sở vật chất');
+      }
       const f = state.facilities.find(item => item.id === id);
       if (!f) return;
 
-      const removedIndex = state.facilities.findIndex(item => item.id === id);
-      state.facilities = state.facilities.filter(item => item.id !== id);
-      saveAll();
-      window.renderApp();
-
-      triggerSafeDelete({
-        itemName: f.name || 'Cơ sở vật chất',
-        duration: 5000,
-        onUndo: () => {
-          state.facilities.splice(removedIndex, 0, f);
-          saveAll();
-          showToast('Đã phục hồi', `Đã khôi phục cơ sở "${f.name}".`);
+      openConfirmDialog({
+        title: 'Xác Nhận Xóa Cơ Sở Vật Chất',
+        message: 'Đồng chí có chắc chắn muốn xóa sân bãi / cơ sở vật chất này?',
+        detail: f.name,
+        confirmText: 'Xóa cơ sở',
+        cancelText: 'Giữ lại',
+        variant: 'danger',
+        onConfirm: () => {
+          const removedIndex = state.facilities.findIndex(item => item.id === id);
+          state.facilities = state.facilities.filter(item => item.id !== id);
+          saveAll(true);
           window.renderApp();
-        },
-        onCommit: () => {
-          saveAll();
-          showToast('Đã xóa vĩnh viễn', `Đã xóa cơ sở "${f.name}".`, 'info');
+
+          triggerSafeDelete({
+            itemName: f.name || 'Cơ sở vật chất',
+            duration: 5000,
+            onUndo: () => {
+              state.facilities.splice(Math.max(0, removedIndex), 0, f);
+              saveAll(true);
+              showToast('Đã phục hồi', `Đã khôi phục cơ sở "${f.name}".`);
+              window.renderApp();
+            },
+            onCommit: () => {
+              saveAll(true);
+              showToast('Đã xóa vĩnh viễn', `Đã xóa cơ sở "${f.name}".`, 'info');
+            }
+          });
         }
       });
     }

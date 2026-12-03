@@ -88,7 +88,7 @@ export function renderTournaments() {
               Sổ tay Điều hành & Quản lý Giải đấu
             </h1>
             <span class="px-2 py-0.5 rounded text-xs font-medium bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
-              30 giải thực tế
+              ${state.activities.length} giải thực tế
             </span>
           </div>
           <p id="tournaments_counts_display" class="text-xs text-slate-500 mt-1.5 flex items-center gap-2 flex-wrap">

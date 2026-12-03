@@ -9,7 +9,7 @@ import { showToast } from '../utils/toast.js';
 export function openPinVerifyModal({
   title = 'XÁC THỰC BẢO MẬT CÁN BỘ',
   subtitle = 'Nhập mã PIN 6 chữ số để xác thực quyền quản trị',
-  expectedPin = '123123',
+  expectedPin = '000000',
   onSuccess
 } = {}) {
   const existing = document.getElementById('pinVerifyModal');

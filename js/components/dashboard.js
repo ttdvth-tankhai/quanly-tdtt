@@ -184,7 +184,7 @@ export function renderDashboard() {
               </h2>
             </div>
             <button onclick="switchTab('quan-ly-giai-dau')" class="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline flex items-center gap-1">
-              <span>Xem tất cả 30 giải</span>
+              <span>Xem tất cả ${state.activities.length} giải</span>
               <span class="material-symbols-outlined text-[14px]">arrow_forward</span>
             </button>
           </div>

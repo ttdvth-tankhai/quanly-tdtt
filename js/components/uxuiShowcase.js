@@ -231,7 +231,7 @@ export const LUCIAN_COMPONENTS = [
       closeUxuiShowcaseModal();
       openPinVerifyModal({
         title: 'XÁC THỰC QUẢN TRỊ VIÊN TỐI CAO',
-        subtitle: 'Nhập mã PIN 6 số (mặc định: 123123) để mở khóa toàn bộ quyền chỉnh sửa chuyên sâu',
+        subtitle: 'Nhập mã PIN 6 số (mặc định: 000000) để mở khóa toàn bộ quyền chỉnh sửa chuyên sâu',
         onSuccess: () => {
           showToast('Đã mở khóa', 'Xác thực thành công quyền Quản trị viên tối cao.');
         }

@@ -5,6 +5,7 @@
 import { state, saveAll } from '../state.js';
 import { INITIAL_TELEGRAM_SCHEDULES } from '../data/initialData.js';
 import { showToast } from '../utils/toast.js';
+import { openConfirmDialog, openAlertDialog } from '../utils/confirmDialog.js';
 import { getReportRange, getReportData, getPeriodTitle, buildReportHTMLForWord } from './docExport.js';
 import { pushToGoogleSheet } from './googleSync.js';
 
@@ -285,6 +286,15 @@ export function renderTelegramSettingsFormHtml(settings) {
             <span class="text-[10px] text-slate-400 mt-0.5 block">Nội dung Bot sẽ tự động gửi vào ngày 9 và ngày 29 hàng tháng (có thể sửa đổi bất kỳ lúc nào).</span>
           </div>
 
+          <div>
+            <label class="block font-bold mb-1 text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+              <span>Gemini AI API Key (Tùy chọn - Kích hoạt Thư ký riêng AI)</span>
+              <span class="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">Thư ký AI</span>
+            </label>
+            <input id="tg_gemini_api_key" type="password" placeholder="Dán API Key từ Google AI Studio (AIza...) để Bot hiểu ngôn ngữ tự nhiên" value="${settings.geminiApiKey || ''}" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-white" />
+            <span class="text-[10px] text-slate-400 mt-0.5 block">Khi nhập Key, anh có thể nhắn câu tự nhiên như: <i>"Xóa giải Dân vũ ngày 27/11"</i> hoặc <i>"Rà soát lại báo cáo tháng 11"</i>.</span>
+          </div>
+
           <!-- Hướng dẫn chi tiết -->
           <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-800/60 space-y-1.5 text-[11px] leading-relaxed">
             <p class="font-bold flex items-center gap-1.5 text-xs text-amber-800 dark:text-amber-300">
@@ -424,20 +434,20 @@ export function renderTelegramCommandsTabHtml() {
                 </p>
               </div>
 
-              <!-- 4. Tra cứu giải mới nhất & CLB -->
+              <!-- 4. Quản trị & Rà soát như Thư ký riêng -->
               <div class="p-3 rounded-2xl glass-card border border-slate-200 dark:border-slate-800 space-y-1.5">
                 <div class="flex items-center justify-between">
                   <span class="font-bold text-purple-600 dark:text-purple-400 flex items-center gap-1">
-                    <span class="material-symbols-outlined text-[15px]">search</span>
-                    <span>4. Tra cứu nhanh khác</span>
+                    <span class="material-symbols-outlined text-[15px]">auto_awesome</span>
+                    <span>4. Xóa / Sửa / Rà soát báo cáo</span>
                   </span>
-                  <span class="text-[10px] bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 px-2 py-0.5 rounded-lg font-bold">Tiện ích</span>
+                  <span class="text-[10px] bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 px-2 py-0.5 rounded-lg font-bold">Thư ký AI</span>
                 </div>
                 <p class="text-[11px] text-slate-500 dark:text-slate-400">
-                  Nhắn: <code>Giải mới nhất</code> hoặc <code>CLB</code>
+                  Nhắn: <code>Xóa giải T-28</code> · <code>Sửa giải T-29: VĐV: 90</code> · <code>Rà soát báo cáo tháng 11</code>
                 </p>
                 <p class="text-[10px] text-slate-600 dark:text-slate-300 italic bg-slate-50 dark:bg-slate-800/80 p-1.5 rounded-lg">
-                  ↳ Xem ngay thông tin giải #1 hoặc danh sách số điện thoại Chủ nhiệm 5 CLB để gọi/nhắn Zalo.
+                  ↳ Tự động xóa/cập nhật trên Google Sheet (đồng bộ Web), hoặc rà soát sai sót số liệu trước khi xuất Word.
                 </p>
               </div>
 
@@ -454,12 +464,20 @@ export async function activateTelegramWebhook() {
       let apiUrl = inputEl ? inputEl.value.trim() : state.apiUrl;
 
       if (!apiUrl) {
-        alert('Vui lòng nhập đường link Google Apps Script Web App của anh (kết thúc bằng /exec) trước khi kích hoạt!');
+        openAlertDialog({
+          title: 'Thiếu Liên Kết Apps Script',
+          message: 'Vui lòng nhập đường link Google Apps Script Web App của anh (kết thúc bằng /exec) trước khi kích hoạt!',
+          variant: 'warning'
+        });
         return;
       }
 
       if (!botToken) {
-        alert('Vui lòng kiểm tra lại Bot Token trong tab Cài đặt Bot Token!');
+        openAlertDialog({
+          title: 'Thiếu Bot Token',
+          message: 'Vui lòng kiểm tra lại Bot Token trong tab Cài đặt Bot Token!',
+          variant: 'warning'
+        });
         return;
       }
 
@@ -468,7 +486,7 @@ export async function activateTelegramWebhook() {
 
       // Đồng bộ ngay botToken và chatId lên Google Apps Script để backend biết token mà trả lời
       try {
-        fetch(apiUrl + (apiUrl.includes('?') ? '&' : '?') + 'action=saveTelegramToken&botToken=' + encodeURIComponent(botToken) + '&chatId=' + encodeURIComponent(settings.chatId || '6403485662'));
+        fetch(apiUrl + (apiUrl.includes('?') ? '&' : '?') + 'action=saveTelegramToken&botToken=' + encodeURIComponent(botToken) + '&chatId=' + encodeURIComponent(settings.chatId || '6403485662') + (settings.geminiApiKey ? '&geminiKey=' + encodeURIComponent(settings.geminiApiKey) : ''));
       } catch (e) {}
 
       const tgWebhookUrl = `https://api.telegram.org/bot${botToken}/setWebhook?url=${encodeURIComponent(apiUrl)}&drop_pending_updates=true`;
@@ -477,13 +495,26 @@ export async function activateTelegramWebhook() {
         const resp = await fetch(tgWebhookUrl);
         const res = await resp.json();
         if (res.ok) {
-          alert('🎉 KÍCH HOẠT THÀNH CÔNG!\n\nTelegram đã kết nối Webhook tới Google Apps Script của anh!\n\n👉 Bây giờ anh hãy mở ứng dụng Telegram trên điện thoại, nhắn tin cho Bot câu "Thêm giải" hoặc "Gửi tôi báo cáo chi bộ tháng 9" để kiểm tra phản hồi nhé!');
+          openAlertDialog({
+            title: 'Kích Hoạt Webhook Thành Công!',
+            message: 'Telegram đã kết nối Webhook tới Google Apps Script của anh!\n\nBây giờ anh hãy mở ứng dụng Telegram trên điện thoại, nhắn tin cho Bot câu "Thêm giải", "Xóa giải T-28", "Rà soát báo cáo" hoặc "Gửi tôi báo cáo chi bộ tháng 9" để kiểm tra phản hồi nhé!',
+            variant: 'success',
+            icon: 'bolt'
+          });
         } else {
-          alert('Telegram phản hồi: ' + (res.description || 'Không thể thiết lập Webhook.'));
+          openAlertDialog({
+            title: 'Không Thể Thiết Lập Webhook',
+            message: 'Telegram phản hồi: ' + (res.description || 'Không thể thiết lập Webhook.'),
+            variant: 'danger'
+          });
         }
       } catch (err) {
         window.open(tgWebhookUrl, '_blank');
-        alert('Đã mở tab mới để kích hoạt Webhook trực tiếp. Anh kiểm tra nếu trang hiện {"ok":true,"description":"Webhook was set"} là thành công 100% nhé!');
+        openAlertDialog({
+          title: 'Đã Mở Tab Kích Hoạt Trực Tiếp',
+          message: 'Đã mở tab mới để kích hoạt Webhook trực tiếp. Anh kiểm tra nếu trang hiện {"ok":true,"description":"Webhook was set"} là thành công 100% nhé!',
+          variant: 'info'
+        });
       }
     }
 
@@ -491,7 +522,7 @@ export async function checkTelegramWebhookStatus() {
       const settings = state.telegramSettings || {};
       const botToken = settings.botToken || document.getElementById('tg_bot_token')?.value.trim();
       if (!botToken) {
-        alert('Chưa có Bot Token để kiểm tra!');
+        showToast('Thiếu Bot Token', 'Chưa có Bot Token để kiểm tra!', 'warning');
         return;
       }
 
@@ -501,17 +532,25 @@ export async function checkTelegramWebhookStatus() {
         const res = await resp.json();
         if (res.ok) {
           const info = res.result;
-          let msg = `🔍 KẾT QUẢ KIỂM TRA WEBHOOK TELEGRAM:\n\n`;
-          msg += `• Đường link Webhook đang liên kết: ${info.url || '(Chưa liên kết)'}\n`;
+          let msg = `• Đường link Webhook đang liên kết: ${info.url || '(Chưa liên kết)'}\n`;
           msg += `• Số tin nhắn đang chờ xử lý: ${info.pending_update_count || 0}\n`;
           if (info.last_error_message) {
-            msg += `\n⚠️ CẢNH BÁO LỖI GẦN NHẤT TỪ GOOGLE APPS SCRIPT:\n${info.last_error_message}\n(Thời điểm: ${new Date(info.last_error_date * 1000).toLocaleString('vi-VN')})\n\n👉 Cách khắc phục:\n1. Dán code mới dùng HtmlService vào Apps Script.\n2. Bấm 'Kích hoạt Webhook' để xóa sạch các tin nhắn bị tắc cũ.\n3. Gửi tin nhắn mới cho Bot.`;
+            msg += `\nCẢNH BÁO LỖI GẦN NHẤT TỪ GOOGLE APPS SCRIPT:\n${info.last_error_message}\n(Thời điểm: ${new Date(info.last_error_date * 1000).toLocaleString('vi-VN')})\n\nCách khắc phục:\n1. Dán code mới từ Code.gs vào Apps Script & Deploy.\n2. Bấm 'Kích hoạt Webhook' để xóa sạch tin nhắn tắc cũ.\n3. Gửi tin nhắn mới cho Bot.`;
           } else if (info.url) {
-            msg += `\n✅ Trạng thái: KẾT NỐI HOÀN TOÀN TỐT! Webhook đang hoạt động thông suốt.`;
+            msg += `\nTrạng thái: KẾT NỐI HOÀN TOÀN TỐT! Webhook đang hoạt động thông suốt.`;
           }
-          alert(msg);
+          openAlertDialog({
+            title: 'Kết Quả Kiểm Tra Webhook Telegram',
+            message: msg,
+            variant: info.last_error_message ? 'warning' : 'success',
+            icon: 'stethoscope'
+          });
         } else {
-          alert('Lỗi Telegram API: ' + (res.description || 'Không thể kiểm tra thông tin webhook.'));
+          openAlertDialog({
+            title: 'Lỗi Telegram API',
+            message: res.description || 'Không thể kiểm tra thông tin webhook.',
+            variant: 'danger'
+          });
         }
       } catch (err) {
         window.open(tgInfoUrl, '_blank');
@@ -766,19 +805,27 @@ export function toggleTelegramSchedule(schedId) {
 export function deleteTelegramSchedule(schedId) {
       const sched = (state.telegramSchedules || []).find(s => s.id === schedId);
       if (!sched) return;
-      if (confirm(`Bạn có chắc chắn muốn xóa cấu hình "${sched.name}" khỏi danh sách?`)) {
-        state.telegramSchedules = state.telegramSchedules.filter(s => s.id !== schedId);
-        saveAll();
-        showToast('Đã xóa cấu hình', `Cấu hình "${sched.name}" đã được xóa.`);
-        window.closeModal();
-        openTelegramConfigModal('list');
-        window.renderApp();
-      }
+      openConfirmDialog({
+        title: 'Xác Nhận Xóa Cấu Hình',
+        message: 'Đồng chí có chắc chắn muốn xóa cấu hình gửi báo cáo Telegram này?',
+        detail: sched.name,
+        confirmText: 'Xóa cấu hình',
+        cancelText: 'Giữ lại',
+        variant: 'danger',
+        onConfirm: () => {
+          state.telegramSchedules = state.telegramSchedules.filter(s => s.id !== schedId);
+          saveAll(true);
+          showToast('Đã xóa cấu hình', `Cấu hình "${sched.name}" đã được xóa.`);
+          window.closeModal();
+          openTelegramConfigModal('list');
+          window.renderApp();
+        }
+      });
     }
 
 export function restoreDefaultTelegramSchedules() {
       state.telegramSchedules = JSON.parse(JSON.stringify(INITIAL_TELEGRAM_SCHEDULES));
-      saveAll();
+      saveAll(true);
       showToast('Đã khôi phục', 'Đã cài đặt lại 2 cấu hình mẫu (Nhà nước và Chi bộ).');
       window.closeModal();
       openTelegramConfigModal('list');
@@ -790,23 +837,24 @@ export async function handleSaveTelegramSettings(e) {
       const botToken = document.getElementById('tg_bot_token').value.trim();
       const chatId = document.getElementById('tg_chat_id').value.trim();
       const reminderMsg = document.getElementById('tg_setting_reminder_msg') ? document.getElementById('tg_setting_reminder_msg').value.trim() : 'Sếp ơi, ngày mai em làm báo cáo tháng, Sếp xem có gì cần bổ sung không ạ!';
+      const geminiApiKey = document.getElementById('tg_gemini_api_key') ? document.getElementById('tg_gemini_api_key').value.trim() : (state.telegramSettings?.geminiApiKey || '');
 
       state.telegramSettings = {
         botToken: botToken,
         chatId: chatId,
-        reminderMsg: reminderMsg || 'Sếp ơi, ngày mai em làm báo cáo tháng, Sếp xem có gì cần bổ sung không ạ!'
+        reminderMsg: reminderMsg || 'Sếp ơi, ngày mai em làm báo cáo tháng, Sếp xem có gì cần bổ sung không ạ!',
+        geminiApiKey: geminiApiKey
       };
-      saveAll();
+      saveAll(true);
 
       // Đồng bộ ngay lên Google Apps Script và Google Sheet
       if (state.apiUrl) {
         try {
-          fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=saveTelegramToken&botToken=' + encodeURIComponent(botToken) + '&chatId=' + encodeURIComponent(chatId));
-          pushToGoogleSheet(false);
+          fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=saveTelegramToken&botToken=' + encodeURIComponent(botToken) + '&chatId=' + encodeURIComponent(chatId) + (geminiApiKey ? '&geminiKey=' + encodeURIComponent(geminiApiKey) : ''));
         } catch (err) {}
       }
 
-      showToast('Đã lưu cài đặt Telegram', 'Bot Token, Chat ID và nội dung tin nhắn nhắc việc đã được lưu an toàn.');
+      showToast('Đã lưu cài đặt Telegram', 'Bot Token, Chat ID và cấu hình Trợ lý AI đã được lưu an toàn.');
     }
 
 export function saveQuickReminderMsg() {
@@ -814,12 +862,12 @@ export function saveQuickReminderMsg() {
       if (!input) return;
       const val = input.value.trim();
       if (!val) {
-        alert('Vui lòng không để trống nội dung tin nhắn nhắc việc!');
+        showToast('Thiếu nội dung', 'Vui lòng không để trống nội dung tin nhắn nhắc việc!', 'warning');
         return;
       }
       if (!state.telegramSettings) state.telegramSettings = {};
       state.telegramSettings.reminderMsg = val;
-      saveAll();
+      saveAll(true);
       showToast('Đã lưu nội dung nhắc nhở', 'Đã cập nhật câu nhắc việc mới thành công.');
     }
 
@@ -828,7 +876,11 @@ export async function sendTestBotGreeting() {
       const chatId = document.getElementById('tg_chat_id')?.value.trim() || state.telegramSettings?.chatId;
 
       if (!botToken || !chatId) {
-        alert('Vui lòng nhập đầy đủ Telegram Bot Token và Chat ID trước khi kiểm tra!');
+        openAlertDialog({
+          title: 'Thiếu Thông Tin Kết Nối',
+          message: 'Vui lòng nhập đầy đủ Telegram Bot Token và Chat ID trước khi kiểm tra!',
+          variant: 'warning'
+        });
         return;
       }
 
@@ -862,16 +914,33 @@ export async function sendTestBotGreeting() {
         });
         const res = await resp.json();
         if (res.ok) {
-          alert('🎉 Tuyệt vời! Kết nối thành công! Tin nhắn đã được gửi thẳng vào Telegram của anh Trần Quốc Được!');
+          openAlertDialog({
+            title: 'Kết Nối Thành Công!',
+            message: 'Tin nhắn kiểm tra đã được gửi thẳng vào Telegram của anh Trần Quốc Được!',
+            variant: 'success',
+            icon: 'mark_chat_read'
+          });
         } else {
           if (res.description && res.description.toLowerCase().includes('chat not found')) {
-            alert('⚠️ Lỗi Telegram: "Bad Request: chat not found"\n\nNguyên nhân: Telegram có quy định bảo mật là Bot KHÔNG THỂ tự ý gửi tin nhắn trước nếu anh chưa từng bấm "Start" với con Bot đó.\n\n👉 Cách khắc phục ngay (mất 5 giây):\n1. Mở ứng dụng Telegram của anh.\n2. Mở cuộc trò chuyện với con Bot mà anh vừa tạo từ @BotFather.\n3. Bấm nút "START" (Bắt đầu) ở dưới đáy màn hình (hoặc gõ chữ "hi" hay "/start" gửi cho con Bot).\n4. Quay lại đây bấm nút "Kiểm tra kết nối Bot" là sẽ nhận được tin nhắn ngay lập tức!');
+            openAlertDialog({
+              title: 'Lỗi Telegram: Chat Not Found',
+              message: 'Telegram yêu cầu người dùng phải bấm nút START với con Bot trước khi Bot được phép gửi tin nhắn chủ động.\n\nCách khắc phục (mất 5 giây):\n1. Mở ứng dụng Telegram của anh.\n2. Mở cuộc trò chuyện với Bot.\n3. Bấm nút START (hoặc nhắn "/start").\n4. Quay lại đây bấm "Kiểm tra kết nối Bot".',
+              variant: 'warning'
+            });
           } else {
-            alert('Lỗi Telegram API: ' + (res.description || 'Không thể gửi tin nhắn. Hãy kiểm tra lại Bot Token và Chat ID.'));
+            openAlertDialog({
+              title: 'Lỗi Telegram API',
+              message: res.description || 'Không thể gửi tin nhắn. Hãy kiểm tra lại Bot Token và Chat ID.',
+              variant: 'danger'
+            });
           }
         }
       } catch (err) {
-        alert('Lỗi kết nối mạng hoặc CORS: ' + err.message);
+        openAlertDialog({
+          title: 'Lỗi Kết Nối Mạng',
+          message: 'Không thể kết nối Telegram API: ' + err.message,
+          variant: 'danger'
+        });
       }
     }
 
@@ -881,7 +950,11 @@ export async function sendDaiCaReminderTelegram(isManual = false) {
       const chatId = settings.chatId || '6403485662';
 
       if (!botToken || !chatId) {
-        alert('Vui lòng nhập Bot Token và Chat ID trong Cài đặt Telegram trước!');
+        openAlertDialog({
+          title: 'Thiếu Cấu Hình Telegram',
+          message: 'Vui lòng nhập Bot Token và Chat ID trong Cài đặt Telegram trước!',
+          variant: 'warning'
+        });
         return;
       }
 
@@ -907,18 +980,26 @@ export async function sendDaiCaReminderTelegram(isManual = false) {
         const res = await resp.json();
         if (res.ok) {
           if (isManual) {
-            alert('🎉 Tuyệt vời! Đã gửi tin nhắn nhắc nhở "Sếp ơi..." vào Telegram của anh Trần Quốc Được!');
+            showToast('Đã gửi nhắc việc', 'Đã gửi tin nhắn nhắc nhở vào Telegram của anh Trần Quốc Được.');
           }
           return true;
         } else {
           if (isManual) {
-            alert('Lỗi Telegram API: ' + (res.description || 'Không thể gửi tin nhắn.'));
+            openAlertDialog({
+              title: 'Lỗi Telegram API',
+              message: res.description || 'Không thể gửi tin nhắn.',
+              variant: 'danger'
+            });
           }
           return false;
         }
       } catch (err) {
         if (isManual) {
-          alert('Lỗi kết nối khi gửi Telegram: ' + err.message);
+          openAlertDialog({
+            title: 'Lỗi Kết Nối Telegram',
+            message: err.message,
+            variant: 'danger'
+          });
         }
         return false;
       }
@@ -927,7 +1008,7 @@ export async function sendDaiCaReminderTelegram(isManual = false) {
 export async function executeTelegramSchedule(schedId, isManual = false) {
       const sched = (state.telegramSchedules || []).find(s => s.id === schedId);
       if (!sched) {
-        alert('Không tìm thấy cấu hình gửi báo cáo này!');
+        showToast('Không tìm thấy cấu hình', 'Không tìm thấy cấu hình gửi báo cáo này!', 'error');
         return;
       }
 
@@ -936,10 +1017,17 @@ export async function executeTelegramSchedule(schedId, isManual = false) {
       const chatId = settings.chatId;
 
       if (!botToken || !chatId) {
-        if (confirm('Anh chưa lưu Telegram Bot Token và Chat ID. Anh có muốn mở tab Cài đặt ngay bây giờ không?')) {
-          window.closeModal();
-          openTelegramConfigModal('settings');
-        }
+        openConfirmDialog({
+          title: 'Chưa Thiết Lập Telegram',
+          message: 'Anh chưa lưu Telegram Bot Token và Chat ID. Anh có muốn mở tab Cài đặt ngay bây giờ không?',
+          confirmText: 'Mở Cài đặt',
+          cancelText: 'Để sau',
+          variant: 'warning',
+          onConfirm: () => {
+            window.closeModal();
+            openTelegramConfigModal('settings');
+          }
+        });
         return;
       }
 
@@ -983,14 +1071,6 @@ export async function executeTelegramSchedule(schedId, isManual = false) {
         quarter: q
       });
 
-      const totalActs = filteredActs.length;
-      const totalParticipants = filteredActs.reduce((a, b) => a + (parseInt(b.participants) || 0), 0);
-      const totalMedals = filteredActs.reduce((a, b) => a + (parseInt(b.totalMedals) || 0), 0);
-      const totalGold = filteredActs.reduce((a, b) => a + (parseInt(b.goldMedals) || 0), 0);
-      const totalSilver = filteredActs.reduce((a, b) => a + (parseInt(b.silverMedals) || 0), 0);
-      const totalBronze = filteredActs.reduce((a, b) => a + (parseInt(b.bronzeMedals) || 0), 0);
-      const totalBudget = filteredActs.reduce((a, b) => a + (parseInt(b.budgetTotal) || 0), 0);
-
       // Thông điệp gửi báo cáo ngắn gọn, lịch sự theo yêu cầu người dùng
       const repTypeTitle = isParty ? 'Chi bộ' : 'công tác Thể dục Thể thao';
       const cleanPeriodTitle = periodLabel.replace(/^BÁO CÁO\s*/i, '').trim();
@@ -1011,14 +1091,22 @@ export async function executeTelegramSchedule(schedId, isManual = false) {
           const res = await resp.json();
           if (!res.ok) {
             if (res.description && res.description.toLowerCase().includes('chat not found')) {
-              alert('⚠️ Lỗi: Telegram báo "Bad Request: chat not found"!\n\nAnh Được chỉ cần mở con Bot của mình trên Telegram và bấm nút START (hoặc gửi 1 tin nhắn cho Bot), sau đó quay lại gửi lại là được ngay ạ!');
+              openAlertDialog({
+                title: 'Lỗi Telegram: Chat Not Found',
+                message: 'Anh Được chỉ cần mở con Bot của mình trên Telegram và bấm nút START (hoặc gửi 1 tin nhắn cho Bot), sau đó quay lại gửi lại là được ngay ạ!',
+                variant: 'warning'
+              });
               return;
             } else {
               throw new Error(res.description || 'Không thể gửi tin nhắn Telegram.');
             }
           }
         } catch (e) {
-          alert('Lỗi gửi tin nhắn báo cáo: ' + e.message);
+          openAlertDialog({
+            title: 'Lỗi Gửi Tin Nhắn Báo Cáo',
+            message: e.message,
+            variant: 'danger'
+          });
           return;
         }
       }
@@ -1058,7 +1146,11 @@ export async function executeTelegramSchedule(schedId, isManual = false) {
             throw new Error(docRes.description || 'Không thể gửi file Word qua Telegram.');
           }
         } catch (docErr) {
-          alert('Lỗi gửi file Word đính kèm: ' + docErr.message);
+          openAlertDialog({
+            title: 'Lỗi Gửi File Word Đính Kèm',
+            message: docErr.message,
+            variant: 'danger'
+          });
           return;
         }
       }
@@ -1068,7 +1160,7 @@ export async function executeTelegramSchedule(schedId, isManual = false) {
       saveAll();
 
       if (isManual) {
-        alert(`🎉 Thành công!\n\nHệ thống đã gửi số liệu KPI${sched.sendFullDocument !== false ? ' kèm File báo cáo Word (.doc)' : ''} vào Telegram của anh Trần Quốc Được theo cấu hình "${sched.name}".`);
+        showToast('Gửi báo cáo thành công', `Đã gửi số liệu KPI${sched.sendFullDocument !== false ? ' kèm File Word (.doc)' : ''} vào Telegram của anh Được.`);
       } else {
         showToast('Đã gửi báo cáo Telegram', `Đã gửi báo cáo "${sched.name}" thành công.`);
       }
@@ -1080,31 +1172,21 @@ export async function executeTelegramSchedule(schedId, isManual = false) {
 export async function sendCurrentReportToTelegram() {
       const settings = state.telegramSettings;
       if (!settings || !settings.botToken || !settings.chatId) {
-        if (confirm('Anh chưa cấu hình Telegram Bot Token và Chat ID. Anh có muốn mở bảng thiết lập ngay bây giờ không?')) {
-          openTelegramConfigModal('settings');
-        }
+        openConfirmDialog({
+          title: 'Chưa Cấu Hình Telegram',
+          message: 'Anh chưa cấu hình Telegram Bot Token và Chat ID. Anh có muốn mở bảng thiết lập ngay bây giờ không?',
+          confirmText: 'Mở Cài đặt',
+          cancelText: 'Để sau',
+          variant: 'warning',
+          onConfirm: () => {
+            openTelegramConfigModal('settings');
+          }
+        });
         return;
       }
 
-      const isParty = state.reportMode === 'party';
-      const range = getReportRange();
-      const list = getReportData();
-      const totalActs = list.length;
-      const totalParticipants = list.reduce((a, b) => a + (parseInt(b.participants) || 0), 0);
-      const totalMedals = list.reduce((a, b) => a + (parseInt(b.totalMedals) || 0), 0);
-      const totalGold = list.reduce((a, b) => a + (parseInt(b.goldMedals) || 0), 0);
-      const totalSilver = list.reduce((a, b) => a + (parseInt(b.silverMedals) || 0), 0);
-      const totalBronze = list.reduce((a, b) => a + (parseInt(b.bronzeMedals) || 0), 0);
-      const totalBudget = list.reduce((a, b) => a + (parseInt(b.budgetTotal) || 0), 0);
-
-      let recipientText = 'Văn phòng Trung tâm Dịch vụ Tổng hợp';
-      if (isParty) {
-        recipientText = 'Chi bộ Trung tâm Dịch vụ Tổng hợp';
-      } else if (state.reportRecipient === 'phong_vanhoa') {
-        recipientText = 'Phòng Văn hóa và Thông tin';
-      }
-
       // Thông điệp ngắn gọn, lịch sự theo yêu cầu người dùng
+      const isParty = state.reportMode === 'party';
       const repTypeTitle = isParty ? 'Chi bộ' : 'công tác Thể dục Thể thao';
       const cleanPeriod = getPeriodTitle().replace(/^BÁO CÁO\s*/i, '').trim();
       const shortCaption = `Em gửi sếp báo cáo ${repTypeTitle} ${cleanPeriod.toLowerCase()} ạ!`;
@@ -1130,7 +1212,11 @@ export async function sendCurrentReportToTelegram() {
         const docRes = await docResp.json();
         if (!docRes.ok) {
           if (docRes.description && docRes.description.toLowerCase().includes('chat not found')) {
-            alert('⚠️ Lỗi: Telegram báo "Bad Request: chat not found"!\n\nAnh chỉ cần mở con Bot của mình trên Telegram và bấm nút START (hoặc gửi 1 tin nhắn cho Bot), sau đó quay lại gửi lại là được ngay ạ!');
+            openAlertDialog({
+              title: 'Lỗi Telegram: Chat Not Found',
+              message: 'Anh chỉ cần mở con Bot của mình trên Telegram và bấm nút START (hoặc gửi 1 tin nhắn cho Bot), sau đó quay lại gửi lại là được ngay ạ!',
+              variant: 'warning'
+            });
             return;
           } else {
             throw new Error(docRes.description || 'Lỗi gửi file báo cáo qua Telegram.');
@@ -1139,7 +1225,11 @@ export async function sendCurrentReportToTelegram() {
 
         showToast('Đã gửi Telegram', `Đã gửi báo cáo "${shortCaption}" vào Telegram của anh Được.`);
       } catch (err) {
-        alert('Lỗi kết nối Telegram: ' + err.message);
+        openAlertDialog({
+          title: 'Lỗi Kết Nối Telegram',
+          message: err.message,
+          variant: 'danger'
+        });
       }
     }
 

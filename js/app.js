@@ -19,6 +19,7 @@ import {
 import { showToast, toggleDarkMode, initTheme, setColorTheme } from './utils/toast.js';
 import { anime, animateStagger } from './utils/animations.js';
 import { triggerDownloadWithMotion } from './utils/fileMotion.js';
+import { openConfirmDialog, openAlertDialog } from './utils/confirmDialog.js';
 import {
   formatVNCurrency,
   formatDateVN,
@@ -133,7 +134,9 @@ import {
   saveCurrentReportAsNew,
   editReportModal,
   handleSaveEditReport,
-  deleteReport
+  deleteReport,
+  refreshReportData,
+  draftNewReport
 } from './components/reports.js';
 
 import {
@@ -307,6 +310,8 @@ const globalBindings = {
   editReportModal,
   handleSaveEditReport,
   deleteReport,
+  refreshReportData,
+  draftNewReport,
   exportDocxFile,
 
   // Google Sync
@@ -338,6 +343,8 @@ const globalBindings = {
   // Modals & Notifications
   closeModal,
   showToast,
+  openConfirmDialog,
+  openAlertDialog,
   triggerDownloadWithMotion,
   anime,
   initTournamentsAnimations,

@@ -42,9 +42,12 @@ import { state } from '../state.js';
           });
         }
 
-        // 3. Khởi tạo lazy / resize các biểu đồ nếu cần
-        if (t === 'bang-dieu-khien' && typeof window.initDashboardCharts === 'function') {
-          setTimeout(window.initDashboardCharts, 30);
+        // 3. Tự động làm mới dữ liệu báo cáo / dashboard và khởi tạo lại biểu đồ khi chuyển tab
+        if (t === 'bao-cao' && typeof window.renderReports === 'function') {
+          const repPane = document.getElementById('tabPane_bao-cao');
+          if (repPane) repPane.innerHTML = window.renderReports();
+        } else if (t === 'bang-dieu-khien') {
+          if (typeof window.initDashboardCharts === 'function') setTimeout(window.initDashboardCharts, 30);
         } else if (t === 'quan-ly-giai-dau') {
           if (typeof window.initTournamentsAnimations === 'function') setTimeout(window.initTournamentsAnimations, 30);
           if (typeof window.initPagination === 'function') setTimeout(window.initPagination, 30);
@@ -105,7 +108,7 @@ import { state } from '../state.js';
     export function renderMobileDrawer() {
       const navs = [
         { id: 'bang-dieu-khien', label: 'Tổng quan hệ thống', icon: 'dashboard' },
-        { id: 'quan-ly-giai-dau', label: 'Quản lý giải đấu (30 giải)', icon: 'emoji_events' },
+        { id: 'quan-ly-giai-dau', label: `Quản lý giải đấu (${state.activities.length} giải)`, icon: 'emoji_events' },
         { id: 'quan-ly-clb', label: 'Câu lạc bộ thể thao', icon: 'groups_2' },
         { id: 'lich-sinh-hoat', label: 'Lịch sinh hoạt & tập luyện', icon: 'calendar_month' },
         { id: 'co-so-vat-chat', label: 'Cơ sở vật chất & sân bãi', icon: 'stadium' },

@@ -9,6 +9,7 @@
 
 import { state, lsSet, saveAll } from '../state.js';
 import { toggleDarkMode, showToast } from '../utils/toast.js';
+import { openConfirmDialog } from '../utils/confirmDialog.js';
 import { exportBackupJSON, triggerRestoreSystemData, exportPartyMemberReviewDoc } from '../services/backupService.js';
 
 export function setGlobalYear(year) {
@@ -809,11 +810,21 @@ export function handleAddExtraTaskSubmit(e) {
 }
 
 export function deleteExtraTask(taskId) {
-  if (!confirm('Đồng chí có chắc muốn xóa nhiệm vụ phát sinh này?')) return;
-  state.extraTasks = (state.extraTasks || []).filter(t => t.id !== taskId);
-  saveAll();
-  showOfficerProfileModal('extra');
-  showToast('Đã xóa', 'Đã gỡ bỏ nhiệm vụ khỏi danh sách.');
+  const task = (state.extraTasks || []).find(t => t.id === taskId);
+  openConfirmDialog({
+    title: 'Xác Nhận Xóa Nhiệm Vụ',
+    message: 'Đồng chí có chắc muốn xóa nhiệm vụ phát sinh này khỏi hồ sơ cán bộ?',
+    detail: task ? task.title : '',
+    confirmText: 'Xóa nhiệm vụ',
+    cancelText: 'Giữ lại',
+    variant: 'danger',
+    onConfirm: () => {
+      state.extraTasks = (state.extraTasks || []).filter(t => t.id !== taskId);
+      saveAll(true);
+      showOfficerProfileModal('extra');
+      showToast('Đã xóa', 'Đã gỡ bỏ nhiệm vụ khỏi danh sách.');
+    }
+  });
 }
 
 window.showOfficerProfileModal = showOfficerProfileModal;
@@ -874,7 +885,7 @@ export function openAdminElevationModal() {
     window.openPinVerifyModal({
       title: 'XÁC THỰC QUYỀN QUẢN TRỊ TỐI CAO',
       subtitle: 'Nhập mã PIN 6 chữ số để mở khóa cấu hình hệ thống & phê duyệt ngân sách',
-      expectedPin: '123123',
+      expectedPin: '000000',
       onSuccess: () => {
         state.isAdminElevated = true;
         lsSet('tk_admin_elevated', true);
