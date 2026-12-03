@@ -77,6 +77,14 @@ export function openFullscreenMenu(event) {
 
     <!-- Bottom Actions -->
     <div class="u045-foot">
+      <button type="button" onclick="window.closeFullscreenMenu(); window.openCommandPalette && window.openCommandPalette();" class="px-4 py-2 rounded-full border border-white/20 text-xs font-bold flex items-center gap-1.5 hover:bg-white/10 text-white">
+        <span class="material-symbols-outlined text-[16px]">search</span>
+        <span>Tìm kiếm</span>
+      </button>
+      <button type="button" onclick="window.closeFullscreenMenu(); window.openSyncModal && window.openSyncModal();" class="px-4 py-2 rounded-full border border-white/20 text-xs font-bold flex items-center gap-1.5 hover:bg-white/10 text-white">
+        <span class="material-symbols-outlined text-[16px]">cloud_sync</span>
+        <span>Drive</span>
+      </button>
       <button type="button" onclick="window.openQrShareModal(); window.closeFullscreenMenu();" class="px-4 py-2 rounded-full border border-white/20 text-xs font-bold flex items-center gap-1.5 hover:bg-white/10 text-white">
         <span class="material-symbols-outlined text-[16px]">qr_code_2</span>
         <span>Mã QR</span>

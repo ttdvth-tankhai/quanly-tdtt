@@ -30,36 +30,45 @@ export function getGlobalNavs() {
   ];
 }
 
-// MAIN HEADER COMPONENT (BẢN 4 DUY NHẤT: TITANIUM)
+// MAIN HEADER COMPONENT (2 TẦNG GỌN NHẸ: NHẬN DIỆN ĐỎ + THANH TAB ĐIỀU HƯỚNG XANH ĐẬM)
 export function renderHeader() {
   const navs = getGlobalNavs();
+  const syncMeta = getSyncStatusMeta();
   return `
     <header class="sticky top-0 z-40 w-full bg-white dark:bg-slate-900 border-b-2 border-emerald-800 shadow-md select-none">
       
-      <!-- Top Red Strip: Tiêu đề hệ thống to rõ ràng căn giữa + Nút Day-Night Switch + Account Menu #408 -->
-      <div class="bg-[#b91c1c] text-white px-4 sm:px-6 py-2 flex flex-wrap md:flex-nowrap items-center justify-between gap-4 shadow-md border-b border-red-800 relative">
+      <!-- Tier 1 (Top Red Strip): Logo viền nổi + Tiêu đề hệ thống + Day-Night Switch (#447) + Account Menu (#408) -->
+      <div class="bg-[#b91c1c] text-white px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-3 sm:gap-4 shadow-md border-b border-red-800 relative">
         
-        <!-- Left: Cổng điều hành số -->
-        <div class="hidden lg:flex items-center gap-3 shrink-0 min-w-[190px]">
-          <span class="neon-dot-green"></span>
-          <div class="flex flex-col text-left leading-tight">
-            <span class="text-xs font-bold text-amber-200 uppercase tracking-widest">CỔNG ĐIỀU HÀNH SỐ</span>
-            <span class="text-[10px] text-red-200 font-medium">UBND PHƯỜNG TÂN KHAI</span>
+        <!-- Left Lockup: Mobile Hamburger (<lg) + Huy hiệu nổi bật + Tên hệ thống & Cơ quan -->
+        <div class="flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
+          <button 
+            type="button" 
+            id="mobileHamburgerBtn" 
+            onclick="window.openFullscreenMenu(event)" 
+            class="p-2 -ml-1 rounded-lg text-white hover:bg-red-800/80 lg:hidden btn-press shrink-0" 
+            title="Mở menu toàn màn hình" 
+            aria-label="Mở menu điều hướng toàn màn hình"
+          >
+            <span class="material-symbols-outlined text-[24px]">menu</span>
+          </button>
+
+          <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-full flex items-center justify-center p-1 bg-white border-2 border-amber-300 ring-2 ring-white/95 shadow-[0_4px_14px_rgba(0,0,0,0.35)] shrink-0 overflow-hidden">
+            <img src="logo.png" onerror="if(typeof EMBEDDED_LOGO_B64!=='undefined') this.src=EMBEDDED_LOGO_B64" class="w-full h-full object-contain rounded-full" alt="Huy hiệu UBND Phường Tân Khai" />
+          </div>
+
+          <div class="flex flex-col text-left min-w-0">
+            <h1 class="text-xs sm:text-sm md:text-base lg:text-lg font-extrabold uppercase tracking-wider text-amber-300 drop-shadow-sm leading-tight truncate">
+              HỆ THỐNG QUẢN LÝ THỂ DỤC THỂ THAO PHƯỜNG TÂN KHAI
+            </h1>
+            <p class="text-[10px] sm:text-[11px] text-red-100 font-semibold tracking-wider mt-0.5 hidden sm:block uppercase opacity-95 truncate">
+              ỦY BAN NHÂN DÂN PHƯỜNG TÂN KHAI — TRUNG TÂM DỊCH VỤ TỔNG HỢP
+            </p>
           </div>
         </div>
 
-        <!-- Center: HỆ THỐNG QUẢN LÝ THỂ DỤC THỂ THAO • PHƯỜNG TÂN KHAI (TO, RÕ, CĂN GIỮA, CHUẨN CÔNG VĂN) -->
-        <div class="flex-1 text-center px-2 py-0.5">
-          <h1 class="text-sm sm:text-base md:text-lg lg:text-xl font-extrabold uppercase tracking-widest text-amber-300 drop-shadow-sm leading-tight">
-            HỆ THỐNG QUẢN LÝ THỂ DỤC THỂ THAO • PHƯỜNG TÂN KHAI
-          </h1>
-          <p class="text-[10.5px] sm:text-[11.5px] text-red-100 font-medium tracking-wider mt-0.5 hidden sm:block uppercase opacity-95">
-            TRUNG TÂM DỊCH VỤ TỔNG HỢP • BỘ PHẬN THỂ DỤC THỂ THAO
-          </p>
-        </div>
-
         <!-- Right: Nút Day-Night Switch (#447) + Menu Cán bộ (#408) -->
-        <div class="flex items-center justify-end gap-3 sm:gap-4 shrink-0">
+        <div class="flex items-center justify-end gap-2.5 sm:gap-3.5 shrink-0">
           
           <!-- Day–Night Sky Switch (Lucian UX/UI #447 - Chiều ngang mở rộng gấp đôi: 200px x 42px) -->
           <div class="u447-wrapper" title="Chuyển chế độ Sáng / Tối (Ngày & Đêm)">
@@ -152,6 +161,24 @@ export function renderHeader() {
                     ` : ''}
                   </div>
                   
+                  <button type="button" class="u408-it" role="menuitem" style="--i:0.2" onclick="window.closeAccountMenu(); window.openCommandPalette && window.openCommandPalette();">
+                    <span class="material-symbols-outlined text-sky-600 dark:text-sky-400">search</span>
+                    <span class="flex-1 flex items-center justify-between gap-2">
+                      <span>Tìm kiếm nhanh</span>
+                      <kbd class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[10px] font-mono text-slate-600 dark:text-slate-300">Ctrl+K</kbd>
+                    </span>
+                  </button>
+
+                  <button type="button" id="accountMenuSyncBtn" class="u408-it" role="menuitem" style="--i:0.35" onclick="window.closeAccountMenu(); window.openSyncModal && window.openSyncModal();">
+                    <span id="accountMenuSyncIcon" class="material-symbols-outlined ${syncMeta.menuIconClass} ${state.syncStatus === 'syncing' ? 'animate-spin' : ''}">${syncMeta.icon}</span>
+                    <span id="accountMenuSyncText" class="flex-1 flex items-center justify-between gap-2">
+                      <span>Google Drive</span>
+                      <span class="text-[10.5px] font-bold ${syncMeta.menuBadgeClass}">${syncMeta.text}</span>
+                    </span>
+                  </button>
+
+                  <div class="u408-hr" role="separator" style="--i:0.45"></div>
+
                   <button type="button" class="u408-it" role="menuitem" style="--i:0.5" onclick="window.openUxuiShowcaseModal && window.openUxuiShowcaseModal()">
                     <span class="material-symbols-outlined text-amber-500">auto_awesome</span>
                     <span>Bản đồ Thiết kế 13 UX/UI Lucian</span>
@@ -219,63 +246,6 @@ export function renderHeader() {
 
       </div>
 
-      <!-- Tier 1: Main Government Masthead (Emerald) -->
-      <div class="px-4 sm:px-6 lg:px-8 h-15 flex items-center justify-between gap-4 bg-[#047857] text-white">
-        
-        <!-- Left: Official Emblem & Department Name + Mobile Hamburger triggering #045 -->
-        <div class="flex items-center gap-3 shrink-0 py-2">
-          <!-- Mobile Hamburger Button -> Lucian UX/UI #045 Full-screen Circular Expand Menu -->
-          <button 
-            type="button" 
-            id="mobileHamburgerBtn" 
-            onclick="window.openFullscreenMenu(event)" 
-            class="p-2 -ml-1 rounded-lg text-white hover:bg-emerald-800/80 lg:hidden btn-press" 
-            title="Mở menu toàn màn hình" 
-            aria-label="Mở menu điều hướng toàn màn hình"
-          >
-            <span class="material-symbols-outlined text-[24px]">menu</span>
-          </button>
-
-          <div class="w-10 h-10 rounded-full flex items-center justify-center p-0.5 bg-white shadow-md shrink-0 overflow-hidden border-2 border-amber-300">
-            <img src="logo.png" onerror="if(typeof EMBEDDED_LOGO_B64!=='undefined') this.src=EMBEDDED_LOGO_B64" class="w-full h-full object-contain rounded-full" alt="Huy hiệu UBND Phường Tân Khai" />
-          </div>
-          <div class="flex flex-col text-left">
-            <span class="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-emerald-100 leading-tight">
-              ỦY BAN NHÂN DÂN PHƯỜNG TÂN KHAI
-            </span>
-            <h2 class="text-sm sm:text-base font-bold tracking-wide text-white uppercase leading-snug">
-              TRUNG TÂM DỊCH VỤ TỔNG HỢP • BỘ PHẬN TDTT
-            </h2>
-          </div>
-        </div>
-
-        <!-- Right: Lucian UX/UI #471 Command K button + Drive Sync Pill -->
-        <div class="flex items-center gap-2 sm:gap-3 shrink-0">
-          
-          <!-- Lucian UX/UI #471: Command K Interactive Search Button with physical keycap sink -->
-          <button 
-            type="button" 
-            id="headerCommandKBtn" 
-            class="u471-b cursor-pointer" 
-            title="Tìm kiếm thông tin hệ thống (Ctrl+K)" 
-            onclick="window.handleCommandKClick(event)"
-          >
-            <svg class="u471-ic" viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="10.5" cy="10.5" r="6.5"/>
-              <path d="m15.5 15.5 4.5 4.5"/>
-            </svg>
-            <span class="u471-l hidden md:inline">Tìm kiếm...</span>
-            <span class="u471-ks" aria-hidden="true">
-              <kbd class="u471-k" id="kCapMod"><span class="u471-t">Ctrl</span></kbd>
-              <kbd class="u471-k" id="kCapKey"><span class="u471-t">K</span></kbd>
-            </span>
-          </button>
-
-          <div id="syncPillBox">${renderSyncPillHTML()}</div>
-        </div>
-
-      </div>
-
       <!-- Tier 2: Dedicated Navigation Tab Bar Strip (Deep Emerald #064e3b) - 7 Khung cố định từng Tab -->
       <div class="hidden lg:flex w-full bg-[#064e3b] border-b border-emerald-600/80 px-4 sm:px-6 py-2 shadow-inner">
         <nav id="topNavDock" class="grid grid-cols-7 gap-1.5 sm:gap-2 w-full max-w-[1780px] mx-auto select-none">
@@ -311,25 +281,38 @@ export function renderHeader() {
   `;
 }
 
-export function renderSyncPillHTML() {
+export function getSyncStatusMeta() {
   let icon = 'cloud_done';
   let text = 'Drive OK';
   let cls = 'bg-emerald-900/80 text-emerald-100 border-emerald-600';
+  let menuIconClass = 'text-emerald-600 dark:text-emerald-400';
+  let menuBadgeClass = 'text-emerald-600 dark:text-emerald-400';
 
   if (state.syncStatus === 'syncing') {
     icon = 'sync';
     text = 'Đang đồng bộ...';
     cls = 'bg-amber-500/20 text-amber-200 border-amber-400 animate-pulse';
+    menuIconClass = 'text-amber-500';
+    menuBadgeClass = 'text-amber-600 dark:text-amber-400';
   } else if (!state.apiUrl) {
     icon = 'cloud_off';
     text = 'Cục bộ';
     cls = 'bg-emerald-900/60 text-emerald-300/70 border-emerald-700';
+    menuIconClass = 'text-slate-400';
+    menuBadgeClass = 'text-slate-500';
   } else if (state.syncStatus === 'error') {
     icon = 'cloud_alert';
     text = 'Lỗi kết nối';
     cls = 'bg-rose-900/80 text-rose-200 border-rose-600';
+    menuIconClass = 'text-rose-500';
+    menuBadgeClass = 'text-rose-600 dark:text-rose-400';
   }
 
+  return { icon, text, cls, menuIconClass, menuBadgeClass };
+}
+
+export function renderSyncPillHTML() {
+  const { icon, text, cls } = getSyncStatusMeta();
   return `
     <button onclick="openSyncModal()" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium shadow-xs transition-all hover:bg-emerald-900 ${cls} btn-press cursor-pointer">
       <span class="material-symbols-outlined text-[15px] ${state.syncStatus === 'syncing' ? 'animate-spin' : ''}">${icon}</span>
@@ -341,6 +324,17 @@ export function renderSyncPillHTML() {
 export function renderSyncPill() {
   const el = document.getElementById('syncPillBox');
   if (el) el.innerHTML = renderSyncPillHTML();
+
+  const meta = getSyncStatusMeta();
+  const iconEl = document.getElementById('accountMenuSyncIcon');
+  const textEl = document.getElementById('accountMenuSyncText');
+  if (iconEl) {
+    iconEl.textContent = meta.icon;
+    iconEl.className = `material-symbols-outlined ${meta.menuIconClass} ${state.syncStatus === 'syncing' ? 'animate-spin' : ''}`;
+  }
+  if (textEl) {
+    textEl.innerHTML = `<span>Google Drive</span><span class="text-[10.5px] font-bold ${meta.menuBadgeClass}">${meta.text}</span>`;
+  }
 }
 
 // ==============================================================================
@@ -863,7 +857,7 @@ export function handleCommandKClick(e) {
 
   setTimeout(() => {
     if (window.openCommandPalette) window.openCommandPalette();
-  }, 120);
+  }, btn ? 120 : 0);
 }
 
 // Global Ctrl+K / Cmd+K listener

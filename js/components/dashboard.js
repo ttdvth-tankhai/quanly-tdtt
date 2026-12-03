@@ -70,9 +70,6 @@ export function renderDashboard() {
               <span class="neon-dot-green"></span>
               TRUNG TÂM CHỈ HUY THỂ THAO
             </span>
-            <span class="text-xs text-slate-300 font-normal">
-              UBND Phường Tân Khai • Cán bộ phụ trách: <strong class="text-white font-semibold text-sm">Trần Quốc Được</strong>
-            </span>
           </div>
 
           <div class="flex items-center gap-2 self-start md:self-auto">
