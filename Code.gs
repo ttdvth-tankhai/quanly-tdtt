@@ -89,9 +89,11 @@ function doGet(e) {
         var token = e.parameter.botToken;
         var chat = e.parameter.chatId;
         var geminiKey = e.parameter.geminiKey;
+        var geminiModel = e.parameter.geminiModel;
         if (token) PropertiesService.getScriptProperties().setProperty('BOT_TOKEN', token);
         if (chat) PropertiesService.getScriptProperties().setProperty('CHAT_ID', chat);
         if (geminiKey) PropertiesService.getScriptProperties().setProperty('GEMINI_API_KEY', geminiKey);
+        if (geminiModel) PropertiesService.getScriptProperties().setProperty('GEMINI_MODEL', geminiModel);
         result = {
           success: true,
           message: 'Đã lưu cấu hình Bot Token vào Google Apps Script thành công!',
@@ -1163,17 +1165,30 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey) {
       '{"action":"delete_activity|update_activity|audit|export_report|reply_only","codeOrQuery":"","updates":{},"isParty":false,"month":0,"quarter":0,"reply":"Câu trả lời ngắn gọn, lịch sự bằng tiếng Việt"}\n\n' +
       'Danh sách giải hiện tại:\n' + actsSummary + '\n\nYêu cầu của sếp: ' + userText;
 
-    var url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(geminiKey);
-    var resp = UrlFetchApp.fetch(url, {
-      method: 'post',
-      contentType: 'application/json',
-      payload: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
-      }),
-      muteHttpExceptions: true
-    });
-    if (resp.getResponseCode() !== 200) return false;
+    var preferredModel = PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || (data.telegramSettings && data.telegramSettings.geminiModel) || 'gemini-3.1-pro-preview';
+    var modelCandidates = [preferredModel, 'gemini-3.8-flash', 'gemini-3.1-pro-preview', 'gemini-2.5-flash'];
+    var tried = {};
+    var resp = null;
+    for (var mi = 0; mi < modelCandidates.length; mi++) {
+      var mName = modelCandidates[mi];
+      if (!mName || tried[mName]) continue;
+      tried[mName] = true;
+      var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(mName) + ':generateContent?key=' + encodeURIComponent(geminiKey);
+      var attempt = UrlFetchApp.fetch(url, {
+        method: 'post',
+        contentType: 'application/json',
+        payload: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
+        }),
+        muteHttpExceptions: true
+      });
+      if (attempt.getResponseCode() === 200) {
+        resp = attempt;
+        break;
+      }
+    }
+    if (!resp || resp.getResponseCode() !== 200) return false;
     var json = JSON.parse(resp.getContentText());
     var rawOut = json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts[0].text;
     if (!rawOut) return false;

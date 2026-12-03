@@ -286,14 +286,24 @@ export function renderTelegramSettingsFormHtml(settings) {
             <span class="text-[10px] text-slate-400 mt-0.5 block">Nội dung Bot sẽ tự động gửi vào ngày 9 và ngày 29 hàng tháng (có thể sửa đổi bất kỳ lúc nào).</span>
           </div>
 
-          <div>
-            <label class="block font-bold mb-1 text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-              <span>Gemini AI API Key (Tùy chọn - Kích hoạt Thư ký riêng AI)</span>
-              <span class="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">Thư ký AI</span>
-            </label>
-            <input id="tg_gemini_api_key" type="password" placeholder="Dán API Key từ Google AI Studio (AIza...) để Bot hiểu ngôn ngữ tự nhiên" value="${settings.geminiApiKey || ''}" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-white" />
-            <span class="text-[10px] text-slate-400 mt-0.5 block">Khi nhập Key, anh có thể nhắn câu tự nhiên như: <i>"Xóa giải Dân vũ ngày 27/11"</i> hoặc <i>"Rà soát lại báo cáo tháng 11"</i>.</span>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div class="sm:col-span-2">
+              <label class="block font-bold mb-1 text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                <span>Gemini AI API Key (Từ Google AI Studio)</span>
+                <span class="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">Thư ký AI</span>
+              </label>
+              <input id="tg_gemini_api_key" type="password" placeholder="Dán API Key (AIza...) từ aistudio.google.com" value="${settings.geminiApiKey || ''}" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-white" />
+            </div>
+            <div>
+              <label class="block font-bold mb-1 text-slate-800 dark:text-slate-200">Model AI chạy Bot</label>
+              <select id="tg_gemini_model" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white">
+                <option value="gemini-3.1-pro-preview" ${settings.geminiModel === 'gemini-3.1-pro-preview' ? 'selected' : ''}>Gemini Pro (Phân tích sâu)</option>
+                <option value="gemini-3.8-flash" ${!settings.geminiModel || settings.geminiModel === 'gemini-3.8-flash' ? 'selected' : ''}>Gemini Flash (Nhanh mượt)</option>
+                <option value="gemini-2.5-flash" ${settings.geminiModel === 'gemini-2.5-flash' ? 'selected' : ''}>Gemini 2.5 Flash (Legacy)</option>
+              </select>
+            </div>
           </div>
+          <span class="text-[10px] text-slate-400 -mt-2 block">Dùng chính tài khoản Gemini Pro của anh đăng nhập <a href="https://aistudio.google.com/" target="_blank" class="underline text-sky-600 dark:text-sky-400">aistudio.google.com</a> để lấy API Key (có sẵn credit Pro hàng tháng & Free Tier) và chọn Model Pro/Flash ngay tại đây.</span>
 
           <!-- Hướng dẫn chi tiết -->
           <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-800/60 space-y-1.5 text-[11px] leading-relaxed">
@@ -838,19 +848,21 @@ export async function handleSaveTelegramSettings(e) {
       const chatId = document.getElementById('tg_chat_id').value.trim();
       const reminderMsg = document.getElementById('tg_setting_reminder_msg') ? document.getElementById('tg_setting_reminder_msg').value.trim() : 'Sếp ơi, ngày mai em làm báo cáo tháng, Sếp xem có gì cần bổ sung không ạ!';
       const geminiApiKey = document.getElementById('tg_gemini_api_key') ? document.getElementById('tg_gemini_api_key').value.trim() : (state.telegramSettings?.geminiApiKey || '');
+      const geminiModel = document.getElementById('tg_gemini_model') ? document.getElementById('tg_gemini_model').value : (state.telegramSettings?.geminiModel || 'gemini-3.1-pro-preview');
 
       state.telegramSettings = {
         botToken: botToken,
         chatId: chatId,
         reminderMsg: reminderMsg || 'Sếp ơi, ngày mai em làm báo cáo tháng, Sếp xem có gì cần bổ sung không ạ!',
-        geminiApiKey: geminiApiKey
+        geminiApiKey: geminiApiKey,
+        geminiModel: geminiModel
       };
       saveAll(true);
 
       // Đồng bộ ngay lên Google Apps Script và Google Sheet
       if (state.apiUrl) {
         try {
-          fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=saveTelegramToken&botToken=' + encodeURIComponent(botToken) + '&chatId=' + encodeURIComponent(chatId) + (geminiApiKey ? '&geminiKey=' + encodeURIComponent(geminiApiKey) : ''));
+          fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=saveTelegramToken&botToken=' + encodeURIComponent(botToken) + '&chatId=' + encodeURIComponent(chatId) + (geminiApiKey ? '&geminiKey=' + encodeURIComponent(geminiApiKey) : '') + '&geminiModel=' + encodeURIComponent(geminiModel));
         } catch (err) {}
       }
 
