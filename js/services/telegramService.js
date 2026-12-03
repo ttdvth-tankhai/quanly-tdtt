@@ -32,7 +32,7 @@ export function openTelegramConfigModal(tab = 'list') {
       const activeCount = schedules.filter(s => s.enabled).length;
       const totalCount = schedules.length;
       const settings = state.telegramSettings || {
-        botToken: '9210349656:AAHjejkU7x5MWi71IBoHpQlhKAG59Z3BJA',
+        botToken: '',
         chatId: '6403485662'
       };
 
@@ -270,8 +270,8 @@ export function renderTelegramSettingsFormHtml(settings) {
         <form onsubmit="handleSaveTelegramSettings(event)" class="space-y-3.5">
           <div>
             <label class="block font-bold mb-1 text-slate-800 dark:text-slate-200">Telegram Bot Token <span class="text-rose-500">*</span></label>
-            <input id="tg_bot_token" type="text" required placeholder="Ví dụ: 9210349656:AAHjejkU7x5MWi71IBoHpQlhKAG59Z3BJA" value="${settings.botToken || ''}" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-white" />
-            <span class="text-[10px] text-slate-400 mt-0.5 block">Mã token được cấp từ @BotFather khi tạo con Bot.</span>
+            <input id="tg_bot_token" type="text" required placeholder="Dán Bot Token mới nhất từ @BotFather (dạng 1234567890:AAH...)" value="${settings.botToken || ''}" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-white" />
+            <span class="text-[10px] text-slate-400 mt-0.5 block">Mã token được cấp từ @BotFather (nếu vừa Revoke token, nhớ dán lại token mới vào đây và bấm Lưu).</span>
           </div>
 
           <div>
@@ -297,9 +297,10 @@ export function renderTelegramSettingsFormHtml(settings) {
             <div>
               <label class="block font-bold mb-1 text-slate-800 dark:text-slate-200">Model AI chạy Bot</label>
               <select id="tg_gemini_model" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white">
-                <option value="gemini-3.1-pro-preview" ${settings.geminiModel === 'gemini-3.1-pro-preview' ? 'selected' : ''}>Gemini Pro (Phân tích sâu)</option>
-                <option value="gemini-3.8-flash" ${!settings.geminiModel || settings.geminiModel === 'gemini-3.8-flash' ? 'selected' : ''}>Gemini Flash (Nhanh mượt)</option>
-                <option value="gemini-2.5-flash" ${settings.geminiModel === 'gemini-2.5-flash' ? 'selected' : ''}>Gemini 2.5 Flash (Legacy)</option>
+                <option value="gemini-2.5-flash" ${!settings.geminiModel || settings.geminiModel === 'gemini-3.8-flash' || settings.geminiModel === 'gemini-2.5-flash' ? 'selected' : ''}>Gemini 2.5 Flash (Nhanh &amp; Ổn định - Khuyên dùng)</option>
+                <option value="gemini-2.5-pro" ${settings.geminiModel === 'gemini-2.5-pro' ? 'selected' : ''}>Gemini 2.5 Pro (Phân tích sâu)</option>
+                <option value="gemini-3.1-pro-preview" ${settings.geminiModel === 'gemini-3.1-pro-preview' ? 'selected' : ''}>Gemini 3.1 Pro Preview</option>
+                <option value="gemini-2.0-flash" ${settings.geminiModel === 'gemini-2.0-flash' ? 'selected' : ''}>Gemini 2.0 Flash</option>
               </select>
             </div>
           </div>
@@ -506,9 +507,13 @@ export async function activateTelegramWebhook() {
       state.apiUrl = apiUrl;
       saveAll();
 
-      // Đồng bộ ngay botToken và chatId lên Google Apps Script để backend biết token mà trả lời
+      // Đồng bộ ngay botToken, chatId, Gemini Key/Model lên Google Apps Script + Sheet trước khi gắn Webhook
+      const normModel = (!settings.geminiModel || settings.geminiModel === 'gemini-3.8-flash') ? 'gemini-2.5-flash' : settings.geminiModel;
       try {
-        fetch(apiUrl + (apiUrl.includes('?') ? '&' : '?') + 'action=saveTelegramToken&botToken=' + encodeURIComponent(botToken) + '&chatId=' + encodeURIComponent(settings.chatId || '6403485662') + (settings.geminiApiKey ? '&geminiKey=' + encodeURIComponent(settings.geminiApiKey) : ''));
+        await Promise.all([
+          fetch(apiUrl + (apiUrl.includes('?') ? '&' : '?') + 'action=saveTelegramToken&botToken=' + encodeURIComponent(botToken) + '&chatId=' + encodeURIComponent(settings.chatId || '6403485662') + (settings.geminiApiKey ? '&geminiKey=' + encodeURIComponent(settings.geminiApiKey) : '') + '&geminiModel=' + encodeURIComponent(normModel)),
+          pushToGoogleSheet(false).catch(() => null)
+        ]);
       } catch (e) {}
 
       const tgWebhookUrl = `https://api.telegram.org/bot${botToken}/setWebhook?url=${encodeURIComponent(apiUrl)}&drop_pending_updates=true`;
@@ -552,7 +557,7 @@ export async function checkTelegramWebhookStatus() {
       try {
         const [tgResp, gasResp] = await Promise.all([
           fetch(tgInfoUrl),
-          state.apiUrl ? fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=test').catch(() => null) : Promise.resolve(null)
+          state.apiUrl ? fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=test&verify=1').catch(() => null) : Promise.resolve(null)
         ]);
         const res = await tgResp.json();
         let gasInfo = null;
@@ -565,34 +570,43 @@ export async function checkTelegramWebhookStatus() {
 
           if (gasInfo) {
             msg += `• Phiên bản Google Apps Script đang chạy: v${gasInfo.version || '?'}\n`;
-            if (gasInfo.version && parseFloat(gasInfo.version) < 4.3) {
-              msg += `\n⚠️ CẢNH BÁO QUAN TRỌNG:\nGoogle Apps Script trên Drive của Sếp vẫn đang chạy bản cũ (v${gasInfo.version}). Sếp cần copy toàn bộ mã trong tệp Code.gs (v4.3) dán vào Apps Script và chọn Deploy → Manage deployments → Edit → New version → Deploy!\n`;
+            if (gasInfo.version && parseFloat(gasInfo.version) < 4.4) {
+              msg += `\n⚠️ CẢNH BÁO QUAN TRỌNG:\nGoogle Apps Script trên Drive của Sếp vẫn đang chạy bản cũ (v${gasInfo.version}). Sếp cần copy toàn bộ mã trong tệp Code.gs (v4.4) dán vào Apps Script và chọn Deploy → Manage deployments → Edit → New version → Deploy!\n`;
             } else {
               msg += `• Bot Token trên Drive: ${gasInfo.hasBotToken ? 'Đã lưu (' + (gasInfo.botTokenPrefix || '') + '...)' : 'CHƯA CÓ'}\n`;
               msg += `• Gemini Key trên Drive: ${gasInfo.hasGeminiKey ? 'Đã lưu' : 'CHƯA CÓ'}${gasInfo.geminiModel ? ' (' + gasInfo.geminiModel + ')' : ''}\n`;
+              const vInfo = gasInfo.verifyInfo;
+              if (vInfo) {
+                msg += `• Kiểm tra Bot Token thật trên Drive: ${vInfo.tgBotOk ? '✅ Hợp lệ (@' + (vInfo.tgBotUsername || 'bot') + ')' : '❌ LỖI — ' + (vInfo.tgBotError || 'Token không hợp lệ (hãy dán Token mới rồi bấm Lưu)')}\n`;
+                msg += `• Kiểm tra Gemini AI thật trên Drive: ${vInfo.geminiOk ? '✅ Hoạt động tốt (' + (vInfo.workingGeminiModel || gasInfo.geminiModel) + ')' : '❌ LỖI — ' + (vInfo.geminiError || 'Kiểm tra API Key / hạn mức')}\n`;
+                if (vInfo.geminiOk && vInfo.geminiError) {
+                  msg += `  ↳ Ghi chú Gemini: ${vInfo.geminiError}\n`;
+                }
+              }
               const log = gasInfo.lastWebhookLog;
               if (log) {
                 msg += `\n• Nhật ký Webhook gần nhất (${log.at || ''}):\n`;
-                msg += `  - Bước: ${log.stage || '?'}${log.updateId ? ' | updateId: ' + log.updateId : ''}\n`;
+                msg += `  - Bước: ${log.stage || '?'}${log.updateId ? ' | updateId: ' + log.updateId : ''}${log.usedModel ? ' | Model: ' + log.usedModel : ''}\n`;
                 if (log.tokenPrefix) msg += `  - Token đang dùng: ${log.tokenPrefix}...\n`;
                 if (log.chatId || log.myChatId) msg += `  - Chat ID nhận/cấu hình: ${log.chatId || '?'} / ${log.myChatId || '?'}\n`;
                 if (log.textPreview) msg += `  - Tin nhắn gần nhất: "${log.textPreview}"\n`;
                 if (log.geminiError) msg += `  - Lỗi Gemini: ${log.geminiError}\n`;
                 if (log.error) msg += `  - Lỗi Webhook: ${log.error}\n`;
               } else {
-                msg += `\n• Nhật ký Webhook gần nhất: Chưa có lượt tin nhắn nào từ Telegram gọi tới Apps Script sau khi cập nhật v4.3.\n`;
+                msg += `\n• Nhật ký Webhook gần nhất: Chưa có lượt tin nhắn nào từ Telegram gọi tới Apps Script sau khi cập nhật v4.4.\n`;
               }
             }
           }
 
           const hasLogError = !!(gasInfo && gasInfo.lastWebhookLog && (gasInfo.lastWebhookLog.error || gasInfo.lastWebhookLog.geminiError));
+          const hasVerifyError = !!(gasInfo && gasInfo.verifyInfo && (!gasInfo.verifyInfo.tgBotOk || !gasInfo.verifyInfo.geminiOk));
           if (info.last_error_message) {
-            msg += `\nCẢNH BÁO LỖI GẦN NHẤT:\n${info.last_error_message}\n(Thời điểm: ${new Date(info.last_error_date * 1000).toLocaleString('vi-VN')})\n`;
-          } else if (info.url && (!gasInfo || parseFloat(gasInfo.version || '0') >= 4.3) && !hasLogError) {
-            msg += `\nTrạng thái: KẾT NỐI 2 CHIỀU HOÀN TOÀN TỐT!`;
+            msg += `\nCẢNH BÁO LỖI WEBHOOK GẦN NHẤT:\n${info.last_error_message}\n(Thời điểm: ${new Date(info.last_error_date * 1000).toLocaleString('vi-VN')})\n`;
+          } else if (info.url && (!gasInfo || parseFloat(gasInfo.version || '0') >= 4.4) && !hasLogError && !hasVerifyError) {
+            msg += `\nTrạng thái: KẾT NỐI 2 CHIỀU & GEMINI AI HOÀN TOÀN TỐT!`;
           }
 
-          const hasWarn = !info.url || !!info.last_error_message || hasLogError || (gasInfo && parseFloat(gasInfo.version || '0') < 4.3);
+          const hasWarn = !info.url || !!info.last_error_message || hasLogError || hasVerifyError || (gasInfo && parseFloat(gasInfo.version || '0') < 4.4);
           openAlertDialog({
             title: 'Chẩn Đoán Kết Nối Telegram & Apps Script',
             message: msg,
@@ -900,7 +914,8 @@ export async function handleSaveTelegramSettings(e) {
       }
       const reminderMsg = document.getElementById('tg_setting_reminder_msg') ? document.getElementById('tg_setting_reminder_msg').value.trim() : 'Sếp ơi, ngày mai em làm báo cáo tháng, Sếp xem có gì cần bổ sung không ạ!';
       const geminiApiKey = document.getElementById('tg_gemini_api_key') ? document.getElementById('tg_gemini_api_key').value.trim() : (state.telegramSettings?.geminiApiKey || '');
-      const geminiModel = document.getElementById('tg_gemini_model') ? document.getElementById('tg_gemini_model').value : (state.telegramSettings?.geminiModel || 'gemini-3.1-pro-preview');
+      let geminiModel = document.getElementById('tg_gemini_model') ? document.getElementById('tg_gemini_model').value : (state.telegramSettings?.geminiModel || 'gemini-2.5-flash');
+      if (!geminiModel || geminiModel === 'gemini-3.8-flash') geminiModel = 'gemini-2.5-flash';
 
       state.telegramSettings = {
         botToken: botToken,
@@ -915,17 +930,18 @@ export async function handleSaveTelegramSettings(e) {
       let webhookSynced = false;
       let gasVersionWarning = false;
       let gasCurVer = '';
+      let testJson = null;
       if (state.apiUrl) {
         try {
           await Promise.all([
             fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=saveTelegramToken&botToken=' + encodeURIComponent(botToken) + '&chatId=' + encodeURIComponent(chatId) + (geminiApiKey ? '&geminiKey=' + encodeURIComponent(geminiApiKey) : '') + '&geminiModel=' + encodeURIComponent(geminiModel)),
             pushToGoogleSheet(false).catch(() => null)
           ]);
-          const testResp = await fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=test');
-          const testJson = await testResp.json().catch(() => null);
+          const testResp = await fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=test&verify=1');
+          testJson = await testResp.json().catch(() => null);
           if (testJson && testJson.version) {
             gasCurVer = String(testJson.version);
-            if (parseFloat(gasCurVer) < 4.3) gasVersionWarning = true;
+            if (parseFloat(gasCurVer) < 4.4) gasVersionWarning = true;
           }
         } catch (err) {}
 
@@ -941,14 +957,21 @@ export async function handleSaveTelegramSettings(e) {
       if (gasVersionWarning) {
         openAlertDialog({
           title: 'Đã Lưu Token Mới & Webhook (Cần Cập Nhật Apps Script)',
-          message: `• Đã lưu Bot Token mới, Gemini Key và tự động gắn lại Webhook lên Telegram: ${webhookSynced ? 'Thành công' : 'Cần bấm Kích hoạt Webhook'}.\n\n⚠️ NHƯNG Google Apps Script trên Drive của Sếp vẫn đang chạy bản cũ (v${gasCurVer}) nên Bot chưa hiểu các lệnh AI mới hoặc vẫn dùng token cũ!\n\n👉 Sếp copy lại toàn bộ tệp Code.gs (v4.3) dán vào Apps Script → bấm Deploy → Manage deployments → Edit (biểu tượng cây bút) → chọn New version → Deploy nhé!`,
+          message: `• Đã lưu Bot Token mới, Gemini Key và tự động gắn lại Webhook lên Telegram: ${webhookSynced ? 'Thành công' : 'Cần bấm Kích hoạt Webhook'}.\n\n⚠️ NHƯNG Google Apps Script trên Drive của Sếp vẫn đang chạy bản cũ (v${gasCurVer})!\n\n👉 Sếp copy lại toàn bộ tệp Code.gs (v4.4) dán vào Apps Script → bấm Deploy → Manage deployments → Edit (biểu tượng cây bút) → chọn New version → Deploy nhé!`,
+          variant: 'warning'
+        });
+      } else if (testJson && testJson.verifyInfo && (!testJson.verifyInfo.tgBotOk || !testJson.verifyInfo.geminiOk)) {
+        const vInfo = testJson.verifyInfo;
+        openAlertDialog({
+          title: 'Đã Lưu Nhưng Cần Kiểm Tra Token / Gemini Key',
+          message: `• Webhook Telegram: ${webhookSynced ? 'Đã gắn thành công' : 'Chưa gắn được'}\n• Bot Token trên Drive: ${vInfo.tgBotOk ? '✅ Hợp lệ (@' + (vInfo.tgBotUsername || 'bot') + ')' : '❌ ' + (vInfo.tgBotError || 'Không hợp lệ')}\n• Gemini AI trên Drive: ${vInfo.geminiOk ? '✅ Hoạt động tốt (' + (vInfo.workingGeminiModel || geminiModel) + ')' : '❌ ' + (vInfo.geminiError || 'Lỗi kết nối Gemini')}`,
           variant: 'warning'
         });
       } else {
         showToast(
           'Đã lưu & kết nối Webhook',
           webhookSynced
-            ? 'Bot Token mới, Gemini AI và Webhook 2 chiều đã được đồng bộ thành công!'
+            ? 'Bot Token, Gemini AI và Webhook 2 chiều đã được đồng bộ & kiểm tra thành công!'
             : 'Đã lưu Bot Token, Chat ID và cấu hình Trợ lý AI.'
         );
       }
@@ -1043,7 +1066,7 @@ export async function sendTestBotGreeting() {
 
 export async function sendDaiCaReminderTelegram(isManual = false) {
       const settings = state.telegramSettings || {};
-      const botToken = settings.botToken || '9210349656:AAHjejkU7x5MWi71IBoHpQlhKAG59Z3BJA';
+      const botToken = settings.botToken || '';
       const chatId = settings.chatId || '6403485662';
 
       if (!botToken || !chatId) {

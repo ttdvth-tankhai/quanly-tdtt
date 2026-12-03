@@ -96,7 +96,7 @@ export const state = {
 
   // Telegram Multi-Scheduler Engine
   telegramSettings: lsGet('tk_telegram_settings', {
-    botToken: lsGet('tk_telegram_config', {})?.botToken || '9210349656:AAHjejkU7x5MWi71IBoHpQlhKAG59Z3BJA',
+    botToken: lsGet('tk_telegram_config', {})?.botToken || '',
     chatId: lsGet('tk_telegram_config', {})?.chatId || '6403485662'
   }),
   telegramSchedules: lsGet('tk_telegram_schedules', INITIAL_TELEGRAM_SCHEDULES),

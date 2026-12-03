@@ -14,6 +14,6 @@ export const APP_CONFIG = {
   parentUnit: 'ỦY BAN NHÂN DÂN PHƯỜNG TÂN KHAI',
   officerName: 'Trần Quốc Được',
   officerRole: 'Cán bộ phụ trách TDTT',
-  defaultBotToken: '9210349656:AAHjejkU7x5MWi71IBoHpQlhKAG59Z3BJA',
+  defaultBotToken: '',
   defaultChatId: '6403485662'
 };

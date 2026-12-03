@@ -2,7 +2,7 @@
  * ==============================================================================
  * HỆ THỐNG QUẢN LÝ THỂ DỤC THỂ THAO
  * TRUNG TÂM DỊCH VỤ TỔNG HỢP - UBND PHƯỜNG TÂN KHAI
- * Backend Google Apps Script (REST API & Web App) - v4.1
+ * Backend Google Apps Script (REST API & Web App) - v4.4
  * ==============================================================================
  */
 
@@ -14,7 +14,7 @@ const DB_CELL           = 'A1';
 const DB_META_CELL      = 'B1';
 const CHUNK_SIZE        = 45000;
 const MAX_BACKUPS       = 3;
-const CURRENT_VERSION   = '4.3';
+const CURRENT_VERSION   = '4.4';
 
 /**
  * ==============================================================================
@@ -62,11 +62,80 @@ function doGet(e) {
         var propsTest = PropertiesService.getScriptProperties();
         var dataTest = null;
         try { dataTest = getAppData(); } catch (eTest) {}
-        var curBotTok = propsTest.getProperty('BOT_TOKEN') || (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.botToken) || '';
-        var curGemKey = propsTest.getProperty('GEMINI_API_KEY') || (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.geminiApiKey) || '';
+        var curBotTok = (propsTest.getProperty('BOT_TOKEN') || (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.botToken) || '').replace(/\s+/g, '');
+        var curGemKey = (propsTest.getProperty('GEMINI_API_KEY') || (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.geminiApiKey) || '').trim();
+        var rawModel = (propsTest.getProperty('GEMINI_MODEL') || (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.geminiModel) || 'gemini-2.5-flash').trim();
+        if (rawModel === 'gemini-3.8-flash') rawModel = 'gemini-2.5-flash';
         var lastLogRaw = propsTest.getProperty('LAST_WEBHOOK_LOG') || '';
         var lastLog = null;
         try { if (lastLogRaw) lastLog = JSON.parse(lastLogRaw); } catch (le) {}
+
+        var verifyInfo = null;
+        if (e.parameter.verify === '1') {
+          verifyInfo = { tgBotOk: false, tgBotUsername: '', tgBotError: '', geminiOk: false, geminiError: '', workingGeminiModel: propsTest.getProperty('WORKING_GEMINI_MODEL') || '' };
+          if (curBotTok) {
+            try {
+              var meResp = UrlFetchApp.fetch('https://api.telegram.org/bot' + encodeURIComponent(curBotTok) + '/getMe', { muteHttpExceptions: true });
+              var meJson = JSON.parse(meResp.getContentText() || '{}');
+              if (meJson.ok && meJson.result) {
+                verifyInfo.tgBotOk = true;
+                verifyInfo.tgBotUsername = meJson.result.username || '';
+              } else {
+                verifyInfo.tgBotError = 'HTTP ' + meResp.getResponseCode() + ': ' + (meJson.description || 'Invalid token');
+              }
+            } catch (meErr) {
+              verifyInfo.tgBotError = meErr.toString();
+            }
+          } else {
+            verifyInfo.tgBotError = 'Chưa có Bot Token trên Apps Script';
+          }
+
+          if (curGemKey) {
+            try {
+              var gmUrl = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(rawModel) + ':generateContent?key=' + encodeURIComponent(curGemKey);
+              var gmResp = UrlFetchApp.fetch(gmUrl, {
+                method: 'post',
+                contentType: 'application/json',
+                payload: JSON.stringify({ contents: [{ parts: [{ text: 'OK' }] }] }),
+                muteHttpExceptions: true
+              });
+              if (gmResp.getResponseCode() === 200) {
+                verifyInfo.geminiOk = true;
+                verifyInfo.workingGeminiModel = rawModel;
+              } else {
+                var errTxt = gmResp.getContentText() || '';
+                var errMsg = 'HTTP ' + gmResp.getResponseCode();
+                try {
+                  var ej = JSON.parse(errTxt);
+                  if (ej && ej.error && ej.error.message) errMsg += ': ' + ej.error.message;
+                } catch (pe) {}
+                // Nếu model ưu tiên lỗi 404/429, thử nhanh gemini-2.5-flash để xem Key có dùng được không
+                if (rawModel !== 'gemini-2.5-flash' && (gmResp.getResponseCode() === 404 || gmResp.getResponseCode() === 429 || gmResp.getResponseCode() === 503)) {
+                  var fbResp = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(curGemKey), {
+                    method: 'post',
+                    contentType: 'application/json',
+                    payload: JSON.stringify({ contents: [{ parts: [{ text: 'OK' }] }] }),
+                    muteHttpExceptions: true
+                  });
+                  if (fbResp.getResponseCode() === 200) {
+                    verifyInfo.geminiOk = true;
+                    verifyInfo.workingGeminiModel = 'gemini-2.5-flash';
+                    verifyInfo.geminiError = 'Model chính (' + rawModel + ') báo ' + errMsg + ', đã tự dự phòng sang gemini-2.5-flash.';
+                  } else {
+                    verifyInfo.geminiError = errMsg;
+                  }
+                } else {
+                  verifyInfo.geminiError = errMsg;
+                }
+              }
+            } catch (gmErr) {
+              verifyInfo.geminiError = gmErr.toString();
+            }
+          } else {
+            verifyInfo.geminiError = 'Chưa có Gemini API Key trên Apps Script';
+          }
+        }
+
         result = {
           success: true,
           message: 'Kết nối Google Apps Script API Phường Tân Khai thành công!',
@@ -75,8 +144,9 @@ function doGet(e) {
           hasBotToken: !!curBotTok,
           botTokenPrefix: curBotTok ? curBotTok.substring(0, 6) : '',
           hasGeminiKey: !!curGemKey,
-          geminiModel: propsTest.getProperty('GEMINI_MODEL') || (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.geminiModel) || 'auto',
+          geminiModel: rawModel,
           lastWebhookLog: lastLog,
+          verifyInfo: verifyInfo,
           timestamp: new Date().toISOString()
         };
       } else if (action === 'sendTelegram') {
@@ -103,11 +173,15 @@ function doGet(e) {
         var chat = (e.parameter.chatId || '').replace(/\s+/g, '');
         var geminiKey = (e.parameter.geminiKey || '').trim();
         var geminiModel = (e.parameter.geminiModel || '').trim();
+        if (geminiModel === 'gemini-3.8-flash') geminiModel = 'gemini-2.5-flash';
         var spSave = PropertiesService.getScriptProperties();
         if (token) spSave.setProperty('BOT_TOKEN', token);
         if (chat) spSave.setProperty('CHAT_ID', chat);
         if (geminiKey) spSave.setProperty('GEMINI_API_KEY', geminiKey);
         if (geminiModel) spSave.setProperty('GEMINI_MODEL', geminiModel);
+        if (geminiKey || geminiModel) {
+          try { spSave.deleteProperty('WORKING_GEMINI_MODEL'); } catch (eDel) {}
+        }
         try {
           var appD = getAppData();
           if (appD) {
@@ -529,43 +603,79 @@ function restoreFromBackup(backupRow) {
  * TỰ ĐỘNG GỬI BÁO CÁO QUA TELEGRAM BOT (Định kỳ hoặc theo yêu cầu)
  * ==============================================================================
  */
+function getAlternateBotToken(excludeToken) {
+  var spFallback = (PropertiesService.getScriptProperties().getProperty('BOT_TOKEN') || '').replace(/\s+/g, '');
+  var sheetToken = '';
+  try {
+    var dd = getAppData();
+    if (dd && dd.telegramSettings && dd.telegramSettings.botToken) {
+      sheetToken = String(dd.telegramSettings.botToken).replace(/\s+/g, '');
+    }
+  } catch (eFb) {}
+  if (spFallback && spFallback !== excludeToken) return spFallback;
+  if (sheetToken && sheetToken !== excludeToken) return sheetToken;
+  return '';
+}
+
+function stripUnsupportedTelegramHtml(htmlStr) {
+  return String(htmlStr || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<\/div>/gi, '\n')
+    .replace(/<\/li>/gi, '\n')
+    .replace(/<li>/gi, '• ')
+    .replace(/<[^>]+>/g, '');
+}
+
 function sendTelegramMessage(botToken, chatId, text) {
   if (!botToken || !chatId || !text) {
     throw new Error('Thiếu Bot Token, Chat ID hoặc Nội dung tin nhắn');
   }
   var cleanToken = String(botToken).replace(/\s+/g, '');
-  var url = 'https://api.telegram.org/bot' + encodeURIComponent(cleanToken) + '/sendMessage';
-  var payload = {
-    chat_id: chatId,
-    text: text,
-    parse_mode: 'HTML'
+  var safeText = String(text);
+  if (safeText.length > 4000) safeText = safeText.substring(0, 3980) + '\n...';
+
+  var callSend = function(tok, msgText, useHtml) {
+    var url = 'https://api.telegram.org/bot' + encodeURIComponent(tok) + '/sendMessage';
+    var payload = { chat_id: chatId, text: msgText };
+    if (useHtml) payload.parse_mode = 'HTML';
+    return UrlFetchApp.fetch(url, {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    });
   };
-  var options = {
-    method: 'post',
-    contentType: 'application/json',
-    payload: JSON.stringify(payload),
-    muteHttpExceptions: true
-  };
-  var response = UrlFetchApp.fetch(url, options);
+
+  var response = callSend(cleanToken, safeText, true);
   var resCode = response.getResponseCode();
   var resText = response.getContentText();
+
+  // Nếu lỗi 400 do thẻ HTML/ký tự < > & không hợp lệ trên Telegram HTML, tự gửi lại dạng plain text
+  if (resCode === 400 && (resText.indexOf('parse entities') !== -1 || resText.indexOf('entity') !== -1 || resText.indexOf('tag') !== -1)) {
+    response = callSend(cleanToken, stripUnsupportedTelegramHtml(safeText), false);
+    resCode = response.getResponseCode();
+    resText = response.getContentText();
+  }
+
   if (resCode === 401) {
-    // Tự động thử token dự phòng từ ScriptProperties hoặc Google Sheet nếu một bên vẫn lưu token cũ
-    var spFallback = PropertiesService.getScriptProperties().getProperty('BOT_TOKEN');
-    var sheetToken = null;
-    try {
-      var dd = getAppData();
-      if (dd && dd.telegramSettings && dd.telegramSettings.botToken) sheetToken = String(dd.telegramSettings.botToken).replace(/\s+/g, '');
-    } catch (eFb) {}
-    var altToken = (spFallback && spFallback !== cleanToken) ? spFallback : ((sheetToken && sheetToken !== cleanToken) ? sheetToken : null);
+    var altToken = getAlternateBotToken(cleanToken);
     if (altToken) {
-      var altResp = UrlFetchApp.fetch('https://api.telegram.org/bot' + encodeURIComponent(altToken) + '/sendMessage', options);
-      if (altResp.getResponseCode() === 200) {
+      response = callSend(altToken, safeText, true);
+      resCode = response.getResponseCode();
+      resText = response.getContentText();
+      if (resCode === 400 && resText.indexOf('parse entities') !== -1) {
+        response = callSend(altToken, stripUnsupportedTelegramHtml(safeText), false);
+        resCode = response.getResponseCode();
+        resText = response.getContentText();
+      }
+      if (resCode === 200) {
         try { PropertiesService.getScriptProperties().setProperty('BOT_TOKEN', altToken); } catch (eSp) {}
-        return JSON.parse(altResp.getContentText());
+        return JSON.parse(resText);
       }
     }
   }
+
   if (resCode !== 200) {
     throw new Error('Lỗi gửi Telegram (HTTP ' + resCode + '): ' + resText);
   }
@@ -632,8 +742,9 @@ function scheduledTelegramReportTrigger() {
     var data = getAppData();
     if (!data) return;
 
-    var token = (data.telegramSettings && data.telegramSettings.botToken) || (data.telegramConfig && data.telegramConfig.botToken) || '9210349656:AAHjejkU7x5MWi71IBoHpQlhKAG59Z3BJA';
-    var chat = (data.telegramSettings && data.telegramSettings.chatId) || (data.telegramConfig && data.telegramConfig.chatId) || '6403485662';
+    var spTrigger = PropertiesService.getScriptProperties();
+    var token = (spTrigger.getProperty('BOT_TOKEN') || (data.telegramSettings && data.telegramSettings.botToken) || (data.telegramConfig && data.telegramConfig.botToken) || '').replace(/\s+/g, '');
+    var chat = (spTrigger.getProperty('CHAT_ID') || (data.telegramSettings && data.telegramSettings.chatId) || (data.telegramConfig && data.telegramConfig.chatId) || '6403485662').replace(/\s+/g, '');
 
     if (!token || !chat) {
       Logger.log('Missing Telegram Bot Token or Chat ID');
@@ -687,20 +798,45 @@ function sendTelegramDocument(botToken, chatId, fileBlob, filename, caption) {
   if (!botToken || !chatId || !fileBlob) {
     throw new Error('Thiếu Bot Token, Chat ID hoặc fileBlob');
   }
-  var url = 'https://api.telegram.org/bot' + encodeURIComponent(botToken) + '/sendDocument';
-  var payload = {
-    chat_id: chatId,
-    document: fileBlob.setName(filename),
-    caption: caption || '',
-    parse_mode: 'HTML'
+  var cleanToken = String(botToken).replace(/\s+/g, '');
+  var namedBlob = fileBlob.setName(filename);
+  var callDoc = function(tok, capText, useHtml) {
+    var url = 'https://api.telegram.org/bot' + encodeURIComponent(tok) + '/sendDocument';
+    var payload = {
+      chat_id: chatId,
+      document: namedBlob,
+      caption: capText || ''
+    };
+    if (useHtml) payload.parse_mode = 'HTML';
+    return UrlFetchApp.fetch(url, {
+      method: 'post',
+      payload: payload,
+      muteHttpExceptions: true
+    });
   };
-  var options = {
-    method: 'post',
-    payload: payload,
-    muteHttpExceptions: true
-  };
-  var response = UrlFetchApp.fetch(url, options);
-  return JSON.parse(response.getContentText());
+  var response = callDoc(cleanToken, caption, true);
+  var code = response.getResponseCode();
+  var text = response.getContentText();
+  if (code === 400 && text.indexOf('parse entities') !== -1) {
+    response = callDoc(cleanToken, stripUnsupportedTelegramHtml(caption), false);
+    code = response.getResponseCode();
+    text = response.getContentText();
+  }
+  if (code === 401) {
+    var altToken = getAlternateBotToken(cleanToken);
+    if (altToken) {
+      response = callDoc(altToken, caption, true);
+      code = response.getResponseCode();
+      text = response.getContentText();
+      if (code === 200) {
+        try { PropertiesService.getScriptProperties().setProperty('BOT_TOKEN', altToken); } catch (eSp) {}
+      }
+    }
+  }
+  if (code !== 200) {
+    throw new Error('Lỗi gửi file Telegram (HTTP ' + code + '): ' + text);
+  }
+  return JSON.parse(text);
 }
 
 function setupTelegramTrigger(scheduleType) {
@@ -848,8 +984,8 @@ function handleTelegramWebhook(update) {
 
     var scriptProps = PropertiesService.getScriptProperties();
     var data = getAppData() || {};
-    var token = scriptProps.getProperty('BOT_TOKEN') || (data.telegramSettings && data.telegramSettings.botToken) || '';
-    var myChatId = scriptProps.getProperty('CHAT_ID') || (data.telegramSettings && data.telegramSettings.chatId && String(data.telegramSettings.chatId)) || '6403485662';
+    var token = String(scriptProps.getProperty('BOT_TOKEN') || (data.telegramSettings && data.telegramSettings.botToken) || '').replace(/\s+/g, '');
+    var myChatId = String(scriptProps.getProperty('CHAT_ID') || (data.telegramSettings && data.telegramSettings.chatId) || '6403485662').replace(/\s+/g, '');
     debugLog.chatId = chatId;
     debugLog.myChatId = myChatId;
     debugLog.tokenPrefix = token ? String(token).substring(0, 6) : '';
@@ -867,7 +1003,7 @@ function handleTelegramWebhook(update) {
     }
 
     // 1B. XỬ LÝ ẢNH CHỤP CÔNG VĂN / TIN NHẮN THOẠI (VOICE) / TÀI LIỆU PDF BẰNG GEMINI MULTIMODAL
-    var geminiKey = (data.telegramSettings && data.telegramSettings.geminiApiKey) || scriptProps.getProperty('GEMINI_API_KEY') || '';
+    var geminiKey = String(scriptProps.getProperty('GEMINI_API_KEY') || (data.telegramSettings && data.telegramSettings.geminiApiKey) || '').trim();
     var hasMedia = !!(msgObj.photo || msgObj.voice || msgObj.audio || msgObj.document);
     if (hasMedia) {
       if (!geminiKey) {
@@ -1000,8 +1136,80 @@ function handleTelegramWebhook(update) {
                     '2️⃣ <b>Đọc ảnh công văn / Tin nhắn thoại:</b> Gửi thẳng ảnh điều lệ hoặc giữ mic nói để em tự tạo giải/tóm tắt\n' +
                     '3️⃣ <b>Rà soát & Xuất báo cáo:</b> <code>Rà soát báo cáo</code> · <code>Báo cáo chi bộ tháng 9</code> · <code>Báo cáo TDTT tháng 10</code>\n' +
                     '4️⃣ <b>Soạn văn bản:</b> <i>"Soạn tờ trình xin kinh phí giải bóng đá 20 triệu"</i> (gửi file Word)\n' +
-                    '5️⃣ <b>CLB · Lịch tập · Sân bãi · Kinh phí · Hỏi đáp KPI:</b> Nhắn câu hỏi hoặc cập nhật bất kỳ bằng tiếng Việt!';
+                    '5️⃣ <b>KPI · Giải mới nhất · CLB · Hỏi đáp:</b> Gõ <code>KPI</code>, <code>Mới nhất</code>, <code>CLB</code> hoặc hỏi tự nhiên bất kỳ!';
       sendTelegramMessage(token, chatId, helpMsg);
+      debugLog.stage = 'quick_menu_ok';
+      saveWebhookDebugLog(debugLog);
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+    }
+
+    // 4B. CÁC LỆNH TRA CỨU / XUẤT FILE NHANH TỨC THÌ (Chạy trực tiếp 0.2s, không tốn quota Gemini)
+    if (lowerText === '/kpi' || lowerText === 'kpi' || lowerText === 'tiến độ' || lowerText === 'tien do' || lowerText === 'chỉ tiêu' || lowerText === 'chi tieu' || lowerText === 'chỉ tiêu năm') {
+      sendTelegramMessage(token, chatId, generateKpiStatusMessage(data));
+      debugLog.stage = 'quick_kpi_ok';
+      saveWebhookDebugLog(debugLog);
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+    }
+
+    if (lowerText === '/latest' || lowerText === 'mới nhất' || lowerText === 'moi nhat' || lowerText === 'giải mới nhất' || lowerText === 'giai moi nhat') {
+      var actsQuick = data.activities || [];
+      if (actsQuick.length === 0) {
+        sendTelegramMessage(token, chatId, 'Hệ thống hiện chưa ghi nhận giải đấu nào.');
+      } else {
+        var topQ = actsQuick[0];
+        var topQMsg = '⭐ <b>GIẢI ĐẤU MỚI TỔ CHỨC GẦN ĐÂY NHẤT (#1):</b>\n\n' +
+                      '🏆 <b>' + topQ.title + '</b>\n' +
+                      '🏷️ Mã giải: <b>' + topQ.code + '</b> | Ngày: <b>' + topQ.date + '</b>\n' +
+                      '⚽ Bộ môn: ' + topQ.sport + ' | Cấp độ: ' + topQ.category + '\n' +
+                      '👥 Quy mô: ' + (topQ.participants || 0) + ' VĐV | 📍 ' + topQ.location + '\n' +
+                      '🥇 Thành tích: ' + formatMedalsClearTextGAS(topQ) + '\n' +
+                      (topQ.achievementNote ? ('🎖️ Điểm nhấn: ' + topQ.achievementNote + '\n') : '') +
+                      '💰 Kinh phí: ' + (topQ.budgetTotal || 0).toLocaleString('vi-VN') + ' đ\n\n' +
+                      '📌 <i>Đang xếp ở vị trí số 1 trên hệ thống.</i>';
+        sendTelegramMessage(token, chatId, topQMsg);
+      }
+      debugLog.stage = 'quick_latest_ok';
+      saveWebhookDebugLog(debugLog);
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+    }
+
+    if (lowerText === '/clb' || lowerText === 'clb' || lowerText === 'danh bạ' || lowerText === 'danh ba' || lowerText === 'danh bạ clb') {
+      var clubsQ = data.clubs || [];
+      var clbQMsg = '🤝 <b>MẠNG LƯỚI CÂU LẠC BỘ TDTT CƠ SỞ (' + clubsQ.length + ' CLB):</b>\n\n';
+      for (var cq = 0; cq < clubsQ.length; cq++) {
+        var clbQ = clubsQ[cq];
+        clbQMsg += (cq + 1) + '. <b>' + clbQ.name + '</b> (' + (clbQ.membersCount || 0) + ' HV)\n' +
+                  '   👤 Chủ nhiệm: ' + (clbQ.leader || clbQ.leaderName || 'Đang cập nhật') + ' - 📞 <code>' + (clbQ.phone || clbQ.leaderPhone || 'Chưa có SĐT') + '</code>\n';
+      }
+      sendTelegramMessage(token, chatId, clbQMsg);
+      debugLog.stage = 'quick_clb_ok';
+      saveWebhookDebugLog(debugLog);
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+    }
+
+    // Lệnh xuất báo cáo nhanh dạng trực tiếp (chỉ bắt câu lệnh xuất báo cáo rõ ràng, không chứa dấu ? hoặc từ phân tích/sửa)
+    var isDirectExportReport = (lowerText.indexOf('?') === -1) &&
+      (lowerText.indexOf('báo cáo') !== -1 || lowerText.indexOf('bao cao') !== -1) &&
+      !/(sai|thiếu|nhận xét|phân tích|tóm tắt|sửa|xóa|vì sao|tại sao|có gì)/i.test(lowerText) &&
+      /(tháng|thg|quý|quy|chi bộ|chi bo|tdtt|nhà nước)/i.test(lowerText);
+    if (isDirectExportReport) {
+      var isPartyQ = lowerText.indexOf('chi bộ') !== -1 || lowerText.indexOf('chi bo') !== -1 || lowerText.indexOf('chibo') !== -1;
+      var curMQ = new Date().getMonth() + 1;
+      var curYQ = new Date().getFullYear();
+      var monthMatchQ = lowerText.match(/tháng\s*(\d+)/i) || lowerText.match(/thg\s*(\d+)/i) || lowerText.match(/\bt\s*(\d+)\b/i);
+      if (monthMatchQ && monthMatchQ[1]) curMQ = parseInt(monthMatchQ[1], 10);
+      var quarterMatchQ = lowerText.match(/quý\s*(\d+)/i) || lowerText.match(/quy\s*(\d+)/i) || lowerText.match(/\bq\s*(\d+)\b/i);
+      var isQuarterQ = !!quarterMatchQ;
+      var curQQ = isQuarterQ ? parseInt(quarterMatchQ[1], 10) : 1;
+      var yearMatchQ = lowerText.match(/năm\s*(\d{4})/i);
+      if (yearMatchQ && yearMatchQ[1]) curYQ = parseInt(yearMatchQ[1], 10);
+      var repTypeQ = isPartyQ ? 'Chi bộ' : 'công tác Thể dục Thể thao';
+      var timeTextQ = isQuarterQ ? ('Quý ' + curQQ + ' năm ' + curYQ) : ('tháng ' + curMQ + ' năm ' + curYQ);
+      var wordBlobQ = generateReportWordBlob(data, isPartyQ, isQuarterQ ? 'quarter' : 'month', curMQ, curQQ, curYQ);
+      var fileNameQ = 'BaoCao_' + (isPartyQ ? 'ChiBo' : 'TDTT') + '_' + (isQuarterQ ? ('Q' + curQQ) : ('T' + curMQ)) + '_' + curYQ + '_TanKhai.doc';
+      sendTelegramDocument(token, chatId, wordBlobQ, fileNameQ, 'Em gửi Sếp báo cáo ' + repTypeQ + ' ' + timeTextQ + ' ạ!');
+      debugLog.stage = 'quick_report_ok';
+      saveWebhookDebugLog(debugLog);
       return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
@@ -1434,12 +1642,35 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, me
       });
     }
 
-    var preferredModel = (data.telegramSettings && data.telegramSettings.geminiModel) || PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || 'gemini-2.5-flash';
-    var modelCandidates = [preferredModel, 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-3.8-flash', 'gemini-3.1-pro-preview', 'gemini-flash-latest', 'gemini-pro-latest'];
+    var spGem = PropertiesService.getScriptProperties();
+    var preferredModel = ((data.telegramSettings && data.telegramSettings.geminiModel) || spGem.getProperty('GEMINI_MODEL') || 'gemini-2.5-flash').trim();
+    if (!preferredModel || preferredModel === 'gemini-3.8-flash') preferredModel = 'gemini-2.5-flash';
+    var cachedModel = (spGem.getProperty('WORKING_GEMINI_MODEL') || '').trim();
+    if (cachedModel === 'gemini-3.8-flash') cachedModel = '';
+
+    var modelCandidates = [preferredModel, cachedModel, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest', 'gemini-2.5-pro', 'gemini-3.1-pro-preview', 'gemini-pro-latest'];
     var tried = {};
     var resp = null;
+    var usedModel = '';
     var lastErrMsg = '';
+    var startMs = Date.now();
+
+    var extractGeminiErr = function(att) {
+      var code = att.getResponseCode();
+      var txt = att.getContentText() || '';
+      var msg = 'HTTP ' + code;
+      try {
+        var ej = JSON.parse(txt);
+        if (ej && ej.error && ej.error.message) msg += ': ' + ej.error.message;
+      } catch (pe) {}
+      return msg;
+    };
+
     for (var mi = 0; mi < modelCandidates.length; mi++) {
+      if (Date.now() - startMs > 20000) {
+        if (!lastErrMsg) lastErrMsg = 'Timeout quá 20s';
+        break;
+      }
       var mName = modelCandidates[mi];
       if (!mName || tried[mName]) continue;
       tried[mName] = true;
@@ -1455,23 +1686,28 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, me
       });
       if (attempt.getResponseCode() === 200) {
         resp = attempt;
+        usedModel = mName;
         break;
       }
-      lastErrMsg = 'HTTP ' + attempt.getResponseCode();
-      // Nếu lỗi 400/401/403 (Key sai hoặc hết quyền) thì dừng sớm khỏi thử tiếp
-      if (attempt.getResponseCode() === 400 || attempt.getResponseCode() === 401 || attempt.getResponseCode() === 403) {
+      lastErrMsg = mName + ' -> ' + extractGeminiErr(attempt);
+      // Nếu lỗi 400/401/403 (Key sai hoặc không hợp lệ) thì dừng sớm khỏi thử tiếp
+      if (attempt.getResponseCode() === 401 || attempt.getResponseCode() === 403 || (attempt.getResponseCode() === 400 && lastErrMsg.indexOf('API key') !== -1)) {
         break;
       }
     }
 
-    // Nếu toàn bộ tên model tĩnh bị 404, tự động gọi GET /v1beta/models để lấy model đang hoạt động thực tế của Key
-    if (!resp) {
+    // Nếu các model ứng viên lỗi 404/429 và vẫn còn thời gian, dò GET /v1beta/models lấy model chat thực sự hoạt động của Key
+    if (!resp && (Date.now() - startMs <= 18000)) {
       try {
         var listResp = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(geminiKey), { muteHttpExceptions: true });
         if (listResp.getResponseCode() === 200) {
           var listJson = JSON.parse(listResp.getContentText());
           var avail = (listJson.models || []).filter(function(m) {
-            return m.supportedGenerationMethods && m.supportedGenerationMethods.indexOf('generateContent') !== -1;
+            var nm = String(m.name || '').toLowerCase();
+            if (!m.supportedGenerationMethods || m.supportedGenerationMethods.indexOf('generateContent') === -1) return false;
+            if (nm.indexOf('gemini') === -1) return false;
+            if (/(tts|image|embedding|gemma|learnlm|robotics|veo|imagen|aqa|audio|live|computer-use)/i.test(nm)) return false;
+            return !tried[nm.replace(/^models\//, '')];
           });
           var wantPro = String(preferredModel).indexOf('pro') !== -1;
           avail.sort(function(a, b) {
@@ -1479,7 +1715,8 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, me
             var bScore = (wantPro && b.name.indexOf('pro') !== -1) || (!wantPro && b.name.indexOf('flash') !== -1) ? 1 : 0;
             return bScore - aScore;
           });
-          for (var ai = 0; ai < Math.min(3, avail.length); ai++) {
+          for (var ai = 0; ai < Math.min(2, avail.length); ai++) {
+            if (Date.now() - startMs > 22000) break;
             var dynUrl = 'https://generativelanguage.googleapis.com/v1beta/' + avail[ai].name + ':generateContent?key=' + encodeURIComponent(geminiKey);
             var dynAttempt = UrlFetchApp.fetch(dynUrl, {
               method: 'post',
@@ -1492,11 +1729,17 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, me
             });
             if (dynAttempt.getResponseCode() === 200) {
               resp = dynAttempt;
+              usedModel = String(avail[ai].name || '').replace(/^models\//, '');
               break;
             }
+            lastErrMsg = String(avail[ai].name || '') + ' -> ' + extractGeminiErr(dynAttempt);
           }
+        } else {
+          lastErrMsg = 'ListModels -> ' + extractGeminiErr(listResp);
         }
-      } catch (listErr) {}
+      } catch (listErr) {
+        lastErrMsg = 'ListModels exception: ' + listErr.toString();
+      }
     }
 
     if (!resp || resp.getResponseCode() !== 200) {
@@ -1504,10 +1747,50 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, me
       Logger.log('Gemini failed: ' + lastErrMsg);
       return false;
     }
+
+    if (usedModel) {
+      try {
+        spGem.setProperty('WORKING_GEMINI_MODEL', usedModel);
+        if (debugLog) debugLog.usedModel = usedModel;
+      } catch (eCache) {}
+    }
+
     var json = JSON.parse(resp.getContentText());
-    var rawOut = json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts[0].text;
-    if (!rawOut) return false;
-    var cmd = JSON.parse(rawOut);
+    var cand0 = json.candidates && json.candidates[0];
+    var candParts = cand0 && cand0.content && cand0.content.parts ? cand0.content.parts : [];
+    var rawOut = candParts.map(function(p) { return p && p.text ? p.text : ''; }).join('').trim();
+    if (!rawOut) {
+      if (debugLog) debugLog.geminiError = 'Empty Gemini response (finishReason: ' + (cand0 && cand0.finishReason || 'unknown') + ')';
+      return false;
+    }
+
+    var cmd = null;
+    try {
+      var cleaned = rawOut.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      cmd = JSON.parse(cleaned);
+    } catch (parseErr1) {
+      var firstBrace = rawOut.indexOf('{');
+      var lastBrace = rawOut.lastIndexOf('}');
+      if (firstBrace !== -1 && lastBrace > firstBrace) {
+        try {
+          cmd = JSON.parse(rawOut.substring(firstBrace, lastBrace + 1));
+        } catch (parseErr2) {}
+      }
+    }
+    if (Array.isArray(cmd)) cmd = cmd[0] || null;
+    if (!cmd || typeof cmd !== 'object') {
+      cmd = { action: 'reply_only', reply: rawOut };
+    }
+
+    var sanitizeChatReply = function(txt) {
+      return String(txt || '').replace(/Trần Quốc Được|Anh Được|anh Được/gi, 'Sếp');
+    };
+    if (cmd.reply) cmd.reply = sanitizeChatReply(cmd.reply);
+
+    if (cmd.action === 'kpi') {
+      sendTelegramMessage(botToken, chatId, generateKpiStatusMessage(data));
+      return true;
+    }
 
     if (cmd.action === 'add_activity' && cmd.newActivity && cmd.newActivity.title) {
       var na = cmd.newActivity;
@@ -1667,11 +1950,14 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, me
       return true;
     }
 
-    if (cmd.reply) {
-      sendTelegramMessage(botToken, chatId, cmd.reply);
+    var replyMsg = cmd.reply || cmd.message || cmd.text;
+    if (replyMsg) {
+      sendTelegramMessage(botToken, chatId, sanitizeChatReply(replyMsg));
       return true;
     }
+    if (debugLog) debugLog.geminiError = 'No reply for action: ' + (cmd.action || 'empty');
   } catch (e) {
+    if (debugLog) debugLog.geminiError = 'Exception: ' + e.toString();
     Logger.log('Gemini AI fallback: ' + e.toString());
   }
   return false;
