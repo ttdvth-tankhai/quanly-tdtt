@@ -467,9 +467,21 @@ export function renderTelegramCommandsTabHtml() {
       `;
     }
 
+function formatTelegramErrorHint(description = '') {
+  const desc = String(description || '');
+  const lower = desc.toLowerCase();
+  if (lower.includes('unauthorized')) {
+    return 'Telegram báo "Unauthorized" (Mã Bot Token không hợp lệ hoặc đã bị thu hồi/hết hạn).\n\nCách khắc phục (mất 30 giây):\n1. Mở Telegram trên điện thoại/máy tính, tìm @BotFather.\n2. Gõ lệnh /mybots → Chọn con Bot của anh → Chọn API Token (hoặc Revoke current token để cấp mã mới).\n3. Sao chép lại đúng mã Bot Token (dạng 1234567890:ABCdef...) dán vào ô "Telegram Bot Token" (không dán nhầm Gemini API Key).\n4. Bấm "Lưu cài đặt Telegram" rồi thử "Kiểm tra kết nối Bot" lại.';
+  }
+  if (lower.includes('chat not found')) {
+    return 'Telegram báo "Bad Request: chat not found".\n\nNguyên nhân: Telegram yêu cầu người dùng phải mở con Bot và bấm START trước khi Bot được gửi tin nhắn.\n\nCách khắc phục:\n1. Mở cuộc trò chuyện với con Bot trên Telegram.\n2. Bấm nút START (hoặc nhắn "/start").\n3. Kiểm tra lại đúng Chat ID (lấy từ @userinfobot) rồi bấm thử lại.';
+  }
+  return desc || 'Không thể kết nối Telegram API. Vui lòng kiểm tra lại Bot Token và Chat ID.';
+}
+
 export async function activateTelegramWebhook() {
       const settings = state.telegramSettings || {};
-      const botToken = settings.botToken || document.getElementById('tg_bot_token')?.value.trim();
+      const botToken = (document.getElementById('tg_bot_token')?.value || settings.botToken || '').replace(/\s+/g, '');
       const inputEl = document.getElementById('tg_webhook_api_url');
       let apiUrl = inputEl ? inputEl.value.trim() : state.apiUrl;
 
@@ -514,7 +526,7 @@ export async function activateTelegramWebhook() {
         } else {
           openAlertDialog({
             title: 'Không Thể Thiết Lập Webhook',
-            message: 'Telegram phản hồi: ' + (res.description || 'Không thể thiết lập Webhook.'),
+            message: formatTelegramErrorHint(res.description),
             variant: 'danger'
           });
         }
@@ -558,7 +570,7 @@ export async function checkTelegramWebhookStatus() {
         } else {
           openAlertDialog({
             title: 'Lỗi Telegram API',
-            message: res.description || 'Không thể kiểm tra thông tin webhook.',
+            message: formatTelegramErrorHint(res.description),
             variant: 'danger'
           });
         }
@@ -844,8 +856,16 @@ export function restoreDefaultTelegramSchedules() {
 
 export async function handleSaveTelegramSettings(e) {
       e.preventDefault();
-      const botToken = document.getElementById('tg_bot_token').value.trim();
-      const chatId = document.getElementById('tg_chat_id').value.trim();
+      const botToken = document.getElementById('tg_bot_token').value.replace(/\s+/g, '');
+      const chatId = document.getElementById('tg_chat_id').value.replace(/\s+/g, '');
+      if (botToken && botToken.startsWith('AIza')) {
+        openAlertDialog({
+          title: 'Dán Nhầm Ô Gemini API Key',
+          message: 'Mã bắt đầu bằng "AIza..." là Gemini AI API Key, không phải Telegram Bot Token!\n\nVui lòng dán mã từ @BotFather (dạng 1234567890:ABCdef...) vào ô Telegram Bot Token, còn mã AIza... dán vào ô Gemini AI API Key ở bên dưới nhé.',
+          variant: 'warning'
+        });
+        return;
+      }
       const reminderMsg = document.getElementById('tg_setting_reminder_msg') ? document.getElementById('tg_setting_reminder_msg').value.trim() : 'Sếp ơi, ngày mai em làm báo cáo tháng, Sếp xem có gì cần bổ sung không ạ!';
       const geminiApiKey = document.getElementById('tg_gemini_api_key') ? document.getElementById('tg_gemini_api_key').value.trim() : (state.telegramSettings?.geminiApiKey || '');
       const geminiModel = document.getElementById('tg_gemini_model') ? document.getElementById('tg_gemini_model').value : (state.telegramSettings?.geminiModel || 'gemini-3.1-pro-preview');
@@ -884,13 +904,21 @@ export function saveQuickReminderMsg() {
     }
 
 export async function sendTestBotGreeting() {
-      const botToken = document.getElementById('tg_bot_token')?.value.trim() || state.telegramSettings?.botToken;
-      const chatId = document.getElementById('tg_chat_id')?.value.trim() || state.telegramSettings?.chatId;
+      const botToken = (document.getElementById('tg_bot_token')?.value || state.telegramSettings?.botToken || '').replace(/\s+/g, '');
+      const chatId = (document.getElementById('tg_chat_id')?.value || state.telegramSettings?.chatId || '').replace(/\s+/g, '');
 
       if (!botToken || !chatId) {
         openAlertDialog({
           title: 'Thiếu Thông Tin Kết Nối',
           message: 'Vui lòng nhập đầy đủ Telegram Bot Token và Chat ID trước khi kiểm tra!',
+          variant: 'warning'
+        });
+        return;
+      }
+      if (botToken.startsWith('AIza')) {
+        openAlertDialog({
+          title: 'Nhầm Mã Bot Token',
+          message: 'Ô Telegram Bot Token đang chứa mã Gemini Key (AIza...). Anh vui lòng dán đúng mã Bot Token lấy từ @BotFather vào ô đầu tiên nhé!',
           variant: 'warning'
         });
         return;
@@ -933,19 +961,11 @@ export async function sendTestBotGreeting() {
             icon: 'mark_chat_read'
           });
         } else {
-          if (res.description && res.description.toLowerCase().includes('chat not found')) {
-            openAlertDialog({
-              title: 'Lỗi Telegram: Chat Not Found',
-              message: 'Telegram yêu cầu người dùng phải bấm nút START với con Bot trước khi Bot được phép gửi tin nhắn chủ động.\n\nCách khắc phục (mất 5 giây):\n1. Mở ứng dụng Telegram của anh.\n2. Mở cuộc trò chuyện với Bot.\n3. Bấm nút START (hoặc nhắn "/start").\n4. Quay lại đây bấm "Kiểm tra kết nối Bot".',
-              variant: 'warning'
-            });
-          } else {
-            openAlertDialog({
-              title: 'Lỗi Telegram API',
-              message: res.description || 'Không thể gửi tin nhắn. Hãy kiểm tra lại Bot Token và Chat ID.',
-              variant: 'danger'
-            });
-          }
+          openAlertDialog({
+            title: 'Lỗi Telegram API',
+            message: formatTelegramErrorHint(res.description),
+            variant: 'danger'
+          });
         }
       } catch (err) {
         openAlertDialog({

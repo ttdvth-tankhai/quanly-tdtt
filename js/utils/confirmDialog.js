@@ -17,10 +17,10 @@ function formatMessageHtml(str) {
   return escapeHtml(str).replace(/\n/g, '<br/>');
 }
 
-function getVariantStyle(variant = 'danger', customIcon = null) {
+function getVariantStyle(variant = 'danger', customIcon = null, defaultDangerIcon = 'delete_forever') {
   const styles = {
     danger: {
-      icon: customIcon || 'delete_forever',
+      icon: customIcon || defaultDangerIcon,
       badgeCls: 'bg-rose-100 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400 ring-rose-500/15',
       btnCls: 'bg-rose-600 hover:bg-rose-700 text-white shadow-md shadow-rose-600/25',
       borderTop: 'border-t-4 border-t-rose-600'
@@ -182,14 +182,14 @@ export function openAlertDialog({
   const existing = document.getElementById('systemConfirmDialog');
   if (existing) existing.remove();
 
-  const st = getVariantStyle(variant, icon);
+  const st = getVariantStyle(variant, icon, 'error_outline');
   const overlay = document.createElement('div');
   overlay.id = 'systemConfirmDialog';
   overlay.className = 'fixed inset-0 z-[95] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm';
   overlay.innerHTML = `
     <div data-dialog-card class="relative w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 ${st.borderTop} p-6 text-center text-slate-800 dark:text-slate-100">
-      <div class="w-13 h-13 rounded-full ${st.badgeCls} flex items-center justify-center mx-auto mb-3 shadow-inner ring-4">
-        <span class="material-symbols-outlined text-[26px]">${st.icon}</span>
+      <div class="w-14 h-14 rounded-full ${st.badgeCls} flex items-center justify-center mx-auto mb-3.5 shadow-inner ring-4">
+        <span class="material-symbols-outlined text-[28px]">${st.icon}</span>
       </div>
 
       <h3 class="text-base font-bold text-slate-900 dark:text-white uppercase tracking-wide leading-snug">
