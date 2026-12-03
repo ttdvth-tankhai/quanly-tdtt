@@ -427,37 +427,37 @@ export function renderTelegramCommandsTabHtml() {
                 </p>
               </div>
 
-              <!-- 3. Tra cứu KPI / Tiến độ -->
+              <!-- 3. Đọc Ảnh công văn & Nghe Voice (Gemini Multimodal) -->
               <div class="p-3 rounded-2xl glass-card border border-slate-200 dark:border-slate-800 space-y-1.5">
                 <div class="flex items-center justify-between">
                   <span class="font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1">
-                    <span class="material-symbols-outlined text-[15px]">analytics</span>
-                    <span>3. Tra cứu Tiến độ thi đua</span>
+                    <span class="material-symbols-outlined text-[15px]">document_scanner</span>
+                    <span>3. Gửi Ảnh công văn & Tin nhắn thoại</span>
                   </span>
-                  <span class="text-[10px] bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded-lg font-bold">KPI Năm</span>
+                  <span class="text-[10px] bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded-lg font-bold">Gemini AI</span>
                 </div>
                 <p class="text-[11px] text-slate-500 dark:text-slate-400">
-                  Nhắn: <code>KPI</code> hoặc <code>Tiến độ</code> hoặc <code>Chỉ tiêu</code>
+                  Gửi trực tiếp <b>Ảnh chụp công văn / PDF</b> hoặc giữ mic nói <b>Tin nhắn thoại (Voice)</b>
                 </p>
                 <p class="text-[10px] text-slate-600 dark:text-slate-300 italic bg-slate-50 dark:bg-slate-800/80 p-1.5 rounded-lg">
-                  ↳ Bot báo cáo nhanh % hoàn thành: Số giải, Lượt VĐV, Huy chương và xếp loại thi đua.
+                  ↳ Gemini tự đọc ảnh/nghe giọng nói để thêm giải mới, cập nhật sân bãi/kinh phí/CLB hoặc tóm tắt nhanh.
                 </p>
               </div>
 
-              <!-- 4. Quản trị & Rà soát như Thư ký riêng -->
+              <!-- 4. Quản trị, Rà soát & Soạn văn bản như Thư ký riêng -->
               <div class="p-3 rounded-2xl glass-card border border-slate-200 dark:border-slate-800 space-y-1.5">
                 <div class="flex items-center justify-between">
                   <span class="font-bold text-purple-600 dark:text-purple-400 flex items-center gap-1">
                     <span class="material-symbols-outlined text-[15px]">auto_awesome</span>
-                    <span>4. Xóa / Sửa / Rà soát báo cáo</span>
+                    <span>4. Xóa / Sửa / Rà soát / Soạn văn bản</span>
                   </span>
                   <span class="text-[10px] bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 px-2 py-0.5 rounded-lg font-bold">Thư ký AI</span>
                 </div>
                 <p class="text-[11px] text-slate-500 dark:text-slate-400">
-                  Nhắn: <code>Xóa giải T-28</code> · <code>Sửa giải T-29: VĐV: 90</code> · <code>Rà soát báo cáo tháng 11</code>
+                  Nhắn: <code>Xóa giải T-28</code> · <code>Rà soát báo cáo</code> · <i>"Soạn tờ trình xin kinh phí 20 triệu"</i>
                 </p>
                 <p class="text-[10px] text-slate-600 dark:text-slate-300 italic bg-slate-50 dark:bg-slate-800/80 p-1.5 rounded-lg">
-                  ↳ Tự động xóa/cập nhật trên Google Sheet (đồng bộ Web), hoặc rà soát sai sót số liệu trước khi xuất Word.
+                  ↳ Xử lý ngôn ngữ tự nhiên tiếng Việt, hỏi đáp thống kê KPI/CLB/kinh phí và xuất file dự thảo Word (.doc).
                 </p>
               </div>
 
@@ -932,7 +932,7 @@ export async function sendTestBotGreeting() {
       const msg = `🏆 <b>HỆ THỐNG QUẢN LÝ TDTT - PHƯỜNG TÂN KHAI</b>\n` +
                   `📍 <i>Trung tâm Dịch vụ tổng hợp</i>\n` +
                   `📅 Ngày kiểm tra: <b>${today}</b>\n` +
-                  `👤 Cán bộ: <b>Trần Quốc Được</b>\n\n` +
+                  `👤 Phụ trách: <b>Cán bộ TDTT Phường Tân Khai</b>\n\n` +
                   `✅ <b>KẾT NỐI TELEGRAM BOT THÀNH CÔNG!</b>\n` +
                   `• Hiện có: <b>${(state.telegramSchedules || []).length}</b> cấu hình gửi báo cáo\n` +
                   `• Đang hoạt động: <b>${(state.telegramSchedules || []).filter(s => s.enabled).length}</b> cấu hình\n` +
@@ -1161,7 +1161,7 @@ export async function executeTelegramSchedule(schedId, isManual = false) {
           const blob = new Blob(['\ufeff', wordHtml], { type: 'application/msword;charset=utf-8' });
           const modeTag = isParty ? 'ChiBo' : 'TDTT';
           const periodTag = periodLabel.replace(/[\s\/\\]+/g, '_');
-          const fileName = `BaoCao_${modeTag}_${periodTag}_TranQuocDuoc.doc`;
+          const fileName = `BaoCao_${modeTag}_${periodTag}_TanKhai.doc`;
 
           const formData = new FormData();
           formData.append('chat_id', chatId);
@@ -1229,7 +1229,7 @@ export async function sendCurrentReportToTelegram() {
         const blob = new Blob(['\ufeff', wordHtml], { type: 'application/msword;charset=utf-8' });
         const modeTag = isParty ? 'ChiBo' : 'TDTT';
         const cleanFilePeriod = getPeriodTitle().replace(/[\s\/\\]+/g, '_');
-        const fileName = `BaoCao_${modeTag}_${cleanFilePeriod}_TranQuocDuoc.doc`;
+        const fileName = `BaoCao_${modeTag}_${cleanFilePeriod}_TanKhai.doc`;
 
         const formData = new FormData();
         formData.append('chat_id', settings.chatId);

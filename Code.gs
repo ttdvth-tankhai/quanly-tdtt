@@ -169,7 +169,7 @@ function doPost(e) {
     // 1. Phân biệt Telegram Webhook (Nhận lệnh từ Telegram Bot)
     if (body.update_id || body.message || body.callback_query) {
       handleTelegramWebhook(body);
-      return HtmlService.createHtmlOutput('OK');
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
     // 2. Dữ liệu có thể được bọc trong field data hoặc gửi trực tiếp từ Web App
@@ -549,7 +549,7 @@ function generateTelegramSummaryReport() {
   var msg = '🏆 <b>HỆ THỐNG QUẢN LÝ TDTT - PHƯỜNG TÂN KHAI</b>\n';
   msg += '📍 <i>Trung tâm Dịch vụ tổng hợp</i>\n';
   msg += '📅 <i>Thời điểm báo cáo: ' + dateStr + '</i>\n';
-  msg += '👤 <b>Người lập:</b> Trần Quốc Được (Cán bộ TDTT)\n';
+  msg += '👤 <b>Người lập:</b> Cán bộ phụ trách TDTT\n';
   msg += '📤 <b>Nơi nhận:</b> Văn phòng Trung tâm Dịch vụ Tổng hợp\n\n';
   msg += '📊 <b>CHỈ SỐ TỔNG QUAN HIỆN TẠI:</b>\n';
   msg += '• Tổng giải đấu/hoạt động: <b>' + acts.length + '</b> giải\n';
@@ -694,17 +694,88 @@ function registerTelegramWebhook(token, webAppUrl) {
 }
 
 /**
+ * Kiểm tra & đánh dấu update_id chống Telegram gửi lặp / spam webhook
+ */
+function markAndCheckDuplicateUpdate(updateId) {
+  if (!updateId) return false;
+  var key = 'tg_upd_' + String(updateId);
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(4000);
+    var cache = CacheService.getScriptCache();
+    if (cache.get(key)) {
+      return true;
+    }
+    var props = PropertiesService.getScriptProperties();
+    var recentRaw = props.getProperty('TG_RECENT_UPDATES') || '[]';
+    var recent = [];
+    try { recent = JSON.parse(recentRaw); } catch (e) { recent = []; }
+    if (recent.indexOf(updateId) !== -1) {
+      cache.put(key, '1', 21600);
+      return true;
+    }
+    cache.put(key, '1', 21600);
+    recent.push(updateId);
+    if (recent.length > 40) recent = recent.slice(recent.length - 40);
+    props.setProperty('TG_RECENT_UPDATES', JSON.stringify(recent));
+    return false;
+  } catch (e) {
+    return false;
+  } finally {
+    try { lock.releaseLock(); } catch (e2) {}
+  }
+}
+
+/**
+ * Tải file từ Telegram (Ảnh, Voice Audio, PDF) sang Base64 để gửi cho Gemini Multimodal
+ */
+function downloadTelegramFileAsBase64(botToken, fileId) {
+  try {
+    var infoUrl = 'https://api.telegram.org/bot' + encodeURIComponent(botToken) + '/getFile?file_id=' + encodeURIComponent(fileId);
+    var infoResp = UrlFetchApp.fetch(infoUrl, { muteHttpExceptions: true });
+    var infoJson = JSON.parse(infoResp.getContentText());
+    if (!infoJson.ok || !infoJson.result || !infoJson.result.file_path) return null;
+
+    var fileUrl = 'https://api.telegram.org/file/bot' + encodeURIComponent(botToken) + '/' + infoJson.result.file_path;
+    var fileResp = UrlFetchApp.fetch(fileUrl, { muteHttpExceptions: true });
+    if (fileResp.getResponseCode() !== 200) return null;
+
+    var blob = fileResp.getBlob();
+    var bytes = blob.getBytes();
+    if (bytes.length > 8 * 1024 * 1024) return null;
+    return {
+      base64: Utilities.base64Encode(bytes),
+      mimeType: blob.getContentType() || 'application/octet-stream',
+      filePath: infoJson.result.file_path
+    };
+  } catch (e) {
+    Logger.log('downloadTelegramFileAsBase64 err: ' + e.toString());
+    return null;
+  }
+}
+
+/**
  * Xử lý sự kiện tin nhắn người dùng gửi tới Bot qua Webhook
  */
 function handleTelegramWebhook(update) {
   try {
     if (!update || !update.message) {
-      return HtmlService.createHtmlOutput('OK');
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+    }
+
+    // CHỐNG SPAM / GỬI LẶP TIN NHẮN: Khóa và ghi nhận update_id ngay lập tức trước khi xử lý
+    if (markAndCheckDuplicateUpdate(update.update_id)) {
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
     var msgObj = update.message;
+    // Bỏ qua tin nhắn tồn đọng quá 5 phút bị Telegram tự gửi lại
+    if (msgObj.date && (Math.floor(Date.now() / 1000) - msgObj.date > 300)) {
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+    }
+
     var chatId = String(msgObj.chat.id);
-    var rawText = (msgObj.text || '').trim();
+    var rawText = (msgObj.text || msgObj.caption || '').trim();
     var lowerText = rawText.toLowerCase();
 
     var scriptProps = PropertiesService.getScriptProperties();
@@ -712,16 +783,65 @@ function handleTelegramWebhook(update) {
     var token = scriptProps.getProperty('BOT_TOKEN') || (data.telegramSettings && data.telegramSettings.botToken) || '9210349656:AAHjejkU7x5MWi71IBoHpQlhKAG59Z3BJA';
     var myChatId = scriptProps.getProperty('CHAT_ID') || (data.telegramSettings && String(data.telegramSettings.chatId)) || '6403485662';
 
-    // 1. Kiểm tra quyền hạn bảo mật: Chỉ phục vụ đồng chí Trần Quốc Được
+    // 1. Kiểm tra quyền hạn bảo mật (Tuyệt đối không hiển thị tên thật)
     if (chatId !== myChatId) {
-      sendTelegramMessage(token, chatId, '⚠️ <b>TRUY CẬP BỊ TỪ CHỐI</b>\n\nXin lỗi, tôi là trợ lý nghiệp vụ độc quyền của đồng chí <b>Trần Quốc Được</b> (Cán bộ phụ trách Thể dục thể thao Phường Tân Khai).');
-      return HtmlService.createHtmlOutput('OK');
+      sendTelegramMessage(token, chatId, '⚠️ <b>TRUY CẬP BỊ TỪ CHỐI</b>\n\nXin lỗi, tôi là trợ lý nghiệp vụ độc quyền của <b>Bộ phận Thể dục Thể thao Phường Tân Khai</b>.');
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+    }
+
+    // 1B. XỬ LÝ ẢNH CHỤP CÔNG VĂN / TIN NHẮN THOẠI (VOICE) / TÀI LIỆU PDF BẰNG GEMINI MULTIMODAL
+    var geminiKey = scriptProps.getProperty('GEMINI_API_KEY') || (data.telegramSettings && data.telegramSettings.geminiApiKey) || '';
+    var hasMedia = !!(msgObj.photo || msgObj.voice || msgObj.audio || msgObj.document);
+    if (hasMedia) {
+      if (!geminiKey) {
+        sendTelegramMessage(token, chatId, '📎 Em đã nhận được tệp/ảnh/thoại, nhưng Sếp chưa gắn <b>Gemini AI API Key</b> trong phần Cài đặt trên Web nên em chưa đọc được nội dung ạ.');
+        return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+      }
+
+      var fileId = null;
+      var forcedMime = null;
+      var mediaKind = 'image';
+      if (msgObj.photo && msgObj.photo.length) {
+        fileId = msgObj.photo[msgObj.photo.length - 1].file_id;
+        forcedMime = 'image/jpeg';
+        mediaKind = 'image';
+      } else if (msgObj.voice) {
+        fileId = msgObj.voice.file_id;
+        forcedMime = 'audio/ogg';
+        mediaKind = 'voice';
+      } else if (msgObj.audio) {
+        fileId = msgObj.audio.file_id;
+        forcedMime = msgObj.audio.mime_type || 'audio/mpeg';
+        mediaKind = 'voice';
+      } else if (msgObj.document) {
+        var docMime = msgObj.document.mime_type || '';
+        if (docMime.indexOf('image/') === 0 || docMime === 'application/pdf') {
+          fileId = msgObj.document.file_id;
+          forcedMime = docMime;
+          mediaKind = docMime === 'application/pdf' ? 'pdf' : 'image';
+        }
+      }
+
+      if (fileId) {
+        var mediaData = downloadTelegramFileAsBase64(token, fileId);
+        if (!mediaData) {
+          sendTelegramMessage(token, chatId, '⚠️ Em không tải được tệp/tin nhắn thoại này từ Telegram (hoặc dung lượng vượt quá 8MB). Sếp thử gửi lại nhé!');
+          return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+        }
+        if (forcedMime) mediaData.mimeType = forcedMime;
+        mediaData.mediaKind = mediaKind;
+        var aiMediaOk = handleGeminiAISecretary(rawText, data, token, chatId, geminiKey, mediaData);
+        if (!aiMediaOk) {
+          sendTelegramMessage(token, chatId, '⚠️ Gemini AI hiện chưa phân tích được tệp này. Sếp kiểm tra lại API Key hoặc gửi kèm ghi chú ngắn giúp em nhé.');
+        }
+        return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+      }
     }
 
     // 2. NHÓM LỆNH: YÊU CẦU MẪU ĐIỀN FORM THÊM GIẢI ĐẤU
     if (lowerText === '/themgiai' || lowerText === 'thêm giải' || lowerText === 'them giai' || lowerText === 'cập nhật giải' || lowerText === 'cap nhat giai' || lowerText === 'nhập giải' || lowerText === 'nhap giai') {
       var template = '📝 <b>MẪU CẬP NHẬT GIẢI ĐẤU MỚI</b>\n\n' +
-                     'Anh Được bấm giữ để <b>Sao chép (Copy)</b> mẫu bên dưới, sửa lại thông tin thực tế rồi gửi lại cho em nhé:\n\n' +
+                     'Sếp bấm giữ để <b>Sao chép (Copy)</b> mẫu bên dưới, sửa lại thông tin thực tế rồi gửi lại cho em nhé:\n\n' +
                      '<code>Tên giải: \n' +
                      'Ngày: 15/10/2026\n' +
                      'Bộ môn: Bóng đá\n' +
@@ -731,14 +851,14 @@ function handleTelegramWebhook(update) {
                      'Kinh phí: 15.000.000\n' +
                      'Ghi chú: Đạt giải Nhất toàn đoàn</code>';
       sendTelegramMessage(token, chatId, template);
-      return HtmlService.createHtmlOutput('OK');
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
     // 3. NHÓM LỆNH: NHẬN DỮ LIỆU ĐIỀN FORM VỪA GỬI ĐỂ LƯU VÀO HỆ THỐNG
     if (lowerText.indexOf('tên giải:') !== -1 || lowerText.indexOf('ten giai:') !== -1 || (lowerText.indexOf('tên:') !== -1 && lowerText.indexOf('ngày:') !== -1)) {
       var addRes = parseAndAddNewActivity(rawText, data);
       if (addRes.success) {
-        saveAppData(data); // Lưu trực tiếp vào Google Sheet trên Drive
+        saveAppData(data);
         var act = addRes.activity;
         var reply = '✅ <b>ĐÃ THÊM GIẢI ĐẤU THÀNH CÔNG VÀO HỆ THỐNG!</b>\n\n' +
                     '🏆 <b>Tên giải:</b> ' + act.title + '\n' +
@@ -746,35 +866,35 @@ function handleTelegramWebhook(update) {
                     '📅 <b>Ngày tổ chức:</b> ' + act.date + '\n' +
                     '⚽ <b>Bộ môn:</b> ' + act.sport + '\n' +
                     '👥 <b>Quy mô:</b> ' + act.participants + ' VĐV | 📍 ' + act.location + '\n' +
-                    '🥇 <b>Thành tích:</b> ' + act.totalMedals + ' HC (' + act.goldMedals + '🥇, ' + act.silverMedals + '🥈, ' + act.bronzeMedals + '🥉)\n' +
+                    '🥇 <b>Thành tích:</b> ' + formatMedalsClearTextGAS(act) + '\n' +
                     (act.achievementNote ? ('⭐ <b>Điểm nhấn:</b> ' + act.achievementNote + '\n') : '') +
                     '💰 <b>Kinh phí:</b> ' + (act.budgetTotal || 0).toLocaleString('vi-VN') + ' đ\n\n' +
-                    '🌐 <i>Dữ liệu đã tự động đồng bộ lên Google Sheet & hệ thống web của anh!</i>';
+                    '🌐 <i>Dữ liệu đã tự động đồng bộ lên Google Sheet & hệ thống web!</i>';
         sendTelegramMessage(token, chatId, reply);
       } else {
-        sendTelegramMessage(token, chatId, '⚠️ <b>Lỗi khi thêm giải:</b> ' + addRes.error + '\n\nAnh Được hãy kiểm tra lại mẫu form hoặc gõ <b>Thêm giải</b> để lấy lại mẫu chuẩn nhé.');
+        sendTelegramMessage(token, chatId, '⚠️ <b>Lỗi khi thêm giải:</b> ' + addRes.error + '\n\nSếp hãy kiểm tra lại mẫu form hoặc gõ <b>Thêm giải</b> để lấy lại mẫu chuẩn nhé.');
       }
-      return HtmlService.createHtmlOutput('OK');
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
-    // 3B. NHÓM LỆNH: XÓA GIẢI ĐẤU (VD: "Xóa giải T-28" hoặc "Xóa giải Dân vũ")
+    // 3B. NHÓM LỆNH: XÓA GIẢI ĐẤU
     if (lowerText.indexOf('xóa giải') === 0 || lowerText.indexOf('xoa giai') === 0 || lowerText.indexOf('/xoagiai') === 0) {
       var queryDel = rawText.replace(/^\/?(xóa|xoa)\s*(giải|giai)?\s*/i, '').trim();
       if (!queryDel) {
-        sendTelegramMessage(token, chatId, '⚠️ Anh hãy ghi kèm Mã giải hoặc Tên giải cần xóa.\nVí dụ: <code>Xóa giải T-28</code> hoặc <code>Xóa giải Dân vũ</code>');
-        return HtmlService.createHtmlOutput('OK');
+        sendTelegramMessage(token, chatId, '⚠️ Sếp hãy ghi kèm Mã giải hoặc Tên giải cần xóa.\nVí dụ: <code>Xóa giải T-28</code> hoặc <code>Xóa giải Dân vũ</code>');
+        return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
       }
       var delRes = deleteActivityByQuery(queryDel, data);
       if (delRes.success) {
         saveAppData(data);
-        sendTelegramMessage(token, chatId, '🗑️ <b>ĐÃ XÓA GIẢI ĐẤU KHỎI HỆ THỐNG!</b>\n\n• <b>' + delRes.deleted.code + '</b> - ' + delRes.deleted.title + ' (' + delRes.deleted.date + ')\n\n🌐 <i>Đã ghi nhận đồng bộ xóa sang Web & Google Drive (không bị hiện lại khi tải lại trang).</i>');
+        sendTelegramMessage(token, chatId, '🗑️ <b>ĐÃ XÓA GIẢI ĐẤU KHỎI HỆ THỐNG!</b>\n\n• <b>' + delRes.deleted.code + '</b> - ' + delRes.deleted.title + ' (' + delRes.deleted.date + ')\n\n🌐 <i>Đã ghi nhận đồng bộ xóa sang Web & Google Drive.</i>');
       } else {
         sendTelegramMessage(token, chatId, '⚠️ ' + delRes.error);
       }
-      return HtmlService.createHtmlOutput('OK');
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
-    // 3C. NHÓM LỆNH: SỬA / CẬP NHẬT GIẢI ĐẤU (VD: "Sửa giải T-29 | VĐV: 90 | Ghi chú: Hạng Nhất")
+    // 3C. NHÓM LỆNH: SỬA / CẬP NHẬT GIẢI ĐẤU
     if (lowerText.indexOf('sửa giải') === 0 || lowerText.indexOf('sua giai') === 0 || lowerText.indexOf('/suagiai') === 0) {
       var updRes = updateActivityFromCommand(rawText, data);
       if (updRes.success) {
@@ -784,53 +904,63 @@ function handleTelegramWebhook(update) {
       } else {
         sendTelegramMessage(token, chatId, '⚠️ ' + updRes.error + '\n\nCú pháp mẫu: <code>Sửa giải T-29 | VĐV: 90 | Huy chương: 1 vàng | Ghi chú: Vô địch</code>');
       }
-      return HtmlService.createHtmlOutput('OK');
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
     // 3D. NHÓM LỆNH: RÀ SOÁT & KIỂM TRA SAI SÓT DỮ LIỆU / BÁO CÁO
-    if (lowerText.indexOf('rà soát') !== -1 || lowerText.indexOf('ra soat') !== -1 || lowerText.indexOf('kiểm tra báo cáo') !== -1 || lowerText === '/rasoat') {
+    if (lowerText.indexOf('rà soát') === 0 || lowerText.indexOf('ra soat') === 0 || lowerText.indexOf('kiểm tra báo cáo') === 0 || lowerText === '/rasoat' || lowerText === 'rà soát chưa') {
       var auditMsg = auditSystemDataAndReport(data, lowerText);
       sendTelegramMessage(token, chatId, auditMsg);
-      return HtmlService.createHtmlOutput('OK');
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
-    // 4. NHÓM LỆNH: YÊU CẦU XUẤT VÀ GỬI BÁO CÁO QUA TIN NHẮN
+    // 4. NHÓM LỆNH: MENU HƯỚNG DẪN CHỈ KHI GÕ ĐÚNG LỆNH CHÀO/MENU (Tránh lặp spam)
+    if (lowerText === '/start' || lowerText === '/help' || lowerText === 'menu' || lowerText === 'hướng dẫn' || lowerText === 'huong dan' || lowerText === 'hi' || lowerText === 'hello') {
+      var helpMsg = '👋 <b>KÍNH CHÀO SẾP!</b>\n' +
+                    '<i>Em là Trợ lý AI Gemini Quản lý TDTT Phường Tân Khai.</i>\n\n' +
+                    'Sếp có thể nhắn chữ, <b>gửi ảnh công văn</b> hoặc <b>nhắn tin thoại (Voice)</b> cho em:\n\n' +
+                    '1️⃣ <b>Thêm / Sửa / Xóa giải:</b> Nhắn tự nhiên hoặc <code>Thêm giải</code> · <code>Xóa giải T-28</code> · <code>Sửa giải T-29 | VĐV: 90</code>\n' +
+                    '2️⃣ <b>Đọc ảnh công văn / Tin nhắn thoại:</b> Gửi thẳng ảnh điều lệ hoặc giữ mic nói để em tự tạo giải/tóm tắt\n' +
+                    '3️⃣ <b>Rà soát & Xuất báo cáo:</b> <code>Rà soát báo cáo</code> · <code>Báo cáo chi bộ tháng 9</code> · <code>Báo cáo TDTT tháng 10</code>\n' +
+                    '4️⃣ <b>Soạn văn bản:</b> <i>"Soạn tờ trình xin kinh phí giải bóng đá 20 triệu"</i> (gửi file Word)\n' +
+                    '5️⃣ <b>CLB · Lịch tập · Sân bãi · Kinh phí · Hỏi đáp KPI:</b> Nhắn câu hỏi hoặc cập nhật bất kỳ bằng tiếng Việt!';
+      sendTelegramMessage(token, chatId, helpMsg);
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+    }
+
+    // 5. TRỢ LÝ AI GEMINI (Xử lý mọi câu tự nhiên: hỏi đáp thống kê, rà soát, thêm/sửa/xóa, CLB/CSVC/Kinh phí, soạn văn bản)
+    if (geminiKey) {
+      var aiHandled = handleGeminiAISecretary(rawText, data, token, chatId, geminiKey, null);
+      if (aiHandled) {
+        return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+      }
+      sendTelegramMessage(token, chatId, '⚠️ Hiện tại kết nối tới Gemini API đang bận hoặc Key chưa đúng hạn mức. Sếp gõ <code>menu</code> để dùng lệnh nhanh hoặc kiểm tra lại Gemini API Key trên Web giúp em nhé!');
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+    }
+
+    // 6. FALLBACK NHANH KHI CHƯA GẮN GEMINI KEY
     if (lowerText.indexOf('báo cáo') !== -1 || lowerText.indexOf('bao cao') !== -1) {
       var isParty = lowerText.indexOf('chi bộ') !== -1 || lowerText.indexOf('chibo') !== -1;
       var curM = new Date().getMonth() + 1;
       var curY = new Date().getFullYear();
-
-      // Nhận diện tháng
       var monthMatch = lowerText.match(/tháng\s*(\d+)/i) || lowerText.match(/thg\s*(\d+)/i) || lowerText.match(/t\s*(\d+)/i);
-      if (monthMatch && monthMatch[1]) {
-        curM = parseInt(monthMatch[1]);
-      }
-
-      // Nhận diện quý
+      if (monthMatch && monthMatch[1]) curM = parseInt(monthMatch[1]);
       var quarterMatch = lowerText.match(/quý\s*(\d+)/i) || lowerText.match(/quy\s*(\d+)/i) || lowerText.match(/q\s*(\d+)/i);
       var isQuarter = !!quarterMatch;
       var curQ = isQuarter ? parseInt(quarterMatch[1]) : 1;
-
       var repType = isParty ? 'Chi bộ' : 'công tác Thể dục Thể thao';
       var timeText = isQuarter ? ('Quý ' + curQ + ' năm ' + curY) : ('tháng ' + curM + ' năm ' + curY);
-
-      // Tạo Blob Word và gửi
       var wordBlob = generateReportWordBlob(data, isParty, isQuarter ? 'quarter' : 'month', curM, curQ, curY);
-      var fileName = 'BaoCao_' + (isParty ? 'ChiBo' : 'TDTT') + '_' + (isQuarter ? ('Q' + curQ) : ('T' + curM)) + '_' + curY + '_TranQuocDuoc.doc';
-      var caption = 'Em gửi sếp báo cáo ' + repType + ' ' + timeText + ' ạ!';
-
-      sendTelegramDocument(token, chatId, wordBlob, fileName, caption);
-      return HtmlService.createHtmlOutput('OK');
+      var fileName = 'BaoCao_' + (isParty ? 'ChiBo' : 'TDTT') + '_' + (isQuarter ? ('Q' + curQ) : ('T' + curM)) + '_' + curY + '_TanKhai.doc';
+      sendTelegramDocument(token, chatId, wordBlob, fileName, 'Em gửi sếp báo cáo ' + repType + ' ' + timeText + ' ạ!');
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
-    // 5. NHÓM LỆNH: TRA CỨU TIẾN ĐỘ THI ĐUA / CHỈ TIÊU (KPI)
-    if (lowerText === '/kpi' || lowerText === 'kpi' || lowerText.indexOf('tiến độ') !== -1 || lowerText.indexOf('tien do') !== -1 || lowerText.indexOf('chỉ tiêu') !== -1) {
-      var kpiReply = generateKpiStatusMessage(data);
-      sendTelegramMessage(token, chatId, kpiReply);
-      return HtmlService.createHtmlOutput('OK');
+    if (lowerText === '/kpi' || lowerText === 'kpi' || lowerText.indexOf('tiến độ') !== -1 || lowerText.indexOf('chỉ tiêu') !== -1) {
+      sendTelegramMessage(token, chatId, generateKpiStatusMessage(data));
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
-    // 6. NHÓM LỆNH: GIẢI ĐẤU MỚI NHẤT
     if (lowerText.indexOf('mới nhất') !== -1 || lowerText.indexOf('moi nhat') !== -1 || lowerText === '/latest') {
       var acts = data.activities || [];
       if (acts.length === 0) {
@@ -842,16 +972,15 @@ function handleTelegramWebhook(update) {
                       '🏷️ Mã giải: <b>' + top1.code + '</b> | Ngày: <b>' + top1.date + '</b>\n' +
                       '⚽ Bộ môn: ' + top1.sport + ' | Cấp độ: ' + top1.category + '\n' +
                       '👥 Quy mô: ' + (top1.participants || 0) + ' VĐV | 📍 ' + top1.location + '\n' +
-                      '🥇 Thành tích: ' + (top1.totalMedals || 0) + ' HC (' + (top1.goldMedals || 0) + '🥇, ' + (top1.silverMedals || 0) + '🥈, ' + (top1.bronzeMedals || 0) + '🥉)\n' +
+                      '🥇 Thành tích: ' + formatMedalsClearTextGAS(top1) + '\n' +
                       (top1.achievementNote ? ('🎖️ Điểm nhấn: ' + top1.achievementNote + '\n') : '') +
                       '💰 Kinh phí: ' + (top1.budgetTotal || 0).toLocaleString('vi-VN') + ' đ\n\n' +
                       '📌 <i>Đang xếp ở vị trí số 1 trên hệ thống.</i>';
         sendTelegramMessage(token, chatId, top1Msg);
       }
-      return HtmlService.createHtmlOutput('OK');
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
-    // 7. NHÓM LỆNH: MẠNG LƯỚI & DANH BẠ CLB
     if (lowerText.indexOf('clb') !== -1 || lowerText.indexOf('danh bạ') !== -1 || lowerText.indexOf('danh ba') !== -1) {
       var clubs = data.clubs || [];
       var clbMsg = '🤝 <b>MẠNG LƯỚI CÂU LẠC BỘ TDTT CƠ SỞ (' + clubs.length + ' CLB):</b>\n\n';
@@ -861,35 +990,15 @@ function handleTelegramWebhook(update) {
                   '   👤 Chủ nhiệm: ' + (clb.leader || clb.leaderName || 'Đang cập nhật') + ' - 📞 <code>' + (clb.phone || clb.leaderPhone || 'Chưa có SĐT') + '</code>\n';
       }
       sendTelegramMessage(token, chatId, clbMsg);
-      return HtmlService.createHtmlOutput('OK');
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
-    // 8. TRỢ LÝ AI GEMINI (Nếu đã cấu hình GEMINI_API_KEY -> hiểu ngôn ngữ tự nhiên như Thư ký riêng)
-    var geminiKey = scriptProps.getProperty('GEMINI_API_KEY') || (data.telegramSettings && data.telegramSettings.geminiApiKey) || '';
-    if (geminiKey && lowerText !== '/start' && lowerText !== '/help' && lowerText !== 'menu' && lowerText !== 'hi' && lowerText !== 'hello') {
-      var aiHandled = handleGeminiAISecretary(rawText, data, token, chatId, geminiKey);
-      if (aiHandled) {
-        return HtmlService.createHtmlOutput('OK');
-      }
-    }
-
-    // 9. TIN NHẮN MẶC ĐỊNH / MENU HƯỚNG DẪN (/start, /help)
-    var helpMsg = '👋 <b>KÍNH CHÀO SẾP TRẦN QUỐC ĐƯỢC!</b>\n' +
-                  '<i>Em là Trợ lý ảo Quản lý TDTT Phường Tân Khai.</i>\n\n' +
-                  'Sếp có thể nhắn tin cho em các câu lệnh sau:\n\n' +
-                  '1️⃣ <b>Thêm giải:</b> Nhận mẫu form điền để thêm giải mới vào hệ thống.\n' +
-                  '2️⃣ <b>Xóa giải T-28</b> (hoặc tên giải): Xóa giải khỏi hệ thống & đồng bộ Web.\n' +
-                  '3️⃣ <b>Sửa giải T-29 | VĐV: 90:</b> Cập nhật nhanh VĐV, huy chương, ngày, ghi chú.\n' +
-                  '4️⃣ <b>Rà soát báo cáo tháng 11:</b> Kiểm tra sai sót số liệu trước khi xuất báo cáo.\n' +
-                  '5️⃣ <b>Gửi tôi báo cáo chi bộ tháng 9:</b> Xuất và gửi ngay file Word báo cáo Chi bộ.\n' +
-                  '6️⃣ <b>Báo cáo TDTT tháng 10:</b> Xuất và gửi file Word báo cáo Nhà nước.\n' +
-                  '7️⃣ <b>KPI</b> · <b>Giải mới nhất</b> · <b>CLB:</b> Tra cứu nhanh chỉ tiêu & danh bạ.';
-    sendTelegramMessage(token, chatId, helpMsg);
-    return HtmlService.createHtmlOutput('OK');
+    sendTelegramMessage(token, chatId, '💡 Sếp gắn <b>Gemini API Key</b> trong phần Cài đặt trên Web để em hiểu câu nói tự nhiên, đọc ảnh & nghe tin nhắn thoại nhé! Hoặc gõ <code>menu</code> để xem danh sách lệnh nhanh.');
+    return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
 
   } catch (err) {
     Logger.log('Error handleTelegramWebhook: ' + err.toString());
-    return HtmlService.createHtmlOutput('OK');
+    return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
   }
 }
 
@@ -1153,17 +1262,92 @@ function auditSystemDataAndReport(data, lowerText) {
 }
 
 /**
- * Tích hợp Gemini AI Thư ký riêng (hiểu câu tự nhiên -> thực thi -> trả lời)
+ * Tạo file Word cho văn bản hành chính AI soạn thảo (Tờ trình, Kế hoạch, Điều lệ, Công văn)
  */
-function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey) {
+function buildDraftDocumentWordBlob(docTitle, docBodyHtml, recipient) {
+  var today = new Date();
+  var dateLine = 'Tân Khai, ngày ' + String(today.getDate()).padStart(2, '0') + ' tháng ' + String(today.getMonth() + 1).padStart(2, '0') + ' năm ' + today.getFullYear();
+  var html = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">' +
+    '<head><meta charset="utf-8"><style>' +
+    'body { font-family: "Times New Roman", Times, serif; font-size: 14pt; line-height: 1.6; color: #000; margin: 20mm; }' +
+    'h1, h2, h3 { font-family: "Times New Roman", Times, serif; text-align: center; }' +
+    'p { margin: 6px 0; text-align: justify; }' +
+    '</style></head><body>' +
+    '<table style="width:100%; border:none; margin-bottom: 18px;"><tr style="border:none;">' +
+    '<td style="border:none; width:45%; text-align:center; vertical-align:top;"><b>TRUNG TÂM DỊCH VỤ TỔNG HỢP</b><br><b>BỘ PHẬN THỂ DỤC THỂ THAO</b><br>────────</td>' +
+    '<td style="border:none; width:55%; text-align:center; vertical-align:top;"><b>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</b><br><b>Độc lập - Tự do - Hạnh phúc</b><br>────────<br><i>' + dateLine + '</i></td>' +
+    '</tr></table>' +
+    '<h2 style="text-transform:uppercase; margin: 12px 0;">' + (docTitle || 'VĂN BẢN ĐỀ XUẤT CÔNG TÁC TDTT') + '</h2>' +
+    (recipient ? ('<p><b>Kính gửi:</b> ' + recipient + '</p>') : '') +
+    '<div>' + (docBodyHtml || '') + '</div>' +
+    '<table style="width:100%; border:none; margin-top: 28px;"><tr style="border:none;">' +
+    '<td style="border:none; width:50%;"></td>' +
+    '<td style="border:none; width:50%; text-align:center;"><b>NGƯỜI LẬP VĂN BẢN</b><br><i>(Ký và ghi rõ họ tên)</i></td>' +
+    '</tr></table></body></html>';
+  return Utilities.newBlob(html, 'application/msword', 'VanBan_TDTT.doc');
+}
+
+/**
+ * Tích hợp Gemini AI Thư ký riêng Toàn Diện (Text + Ảnh công văn + Voice Audio + PDF)
+ * Quản lý Giải đấu, CLB, Lịch tập, CSVC, Kinh phí, Rà soát, Soạn văn bản, Hỏi đáp
+ */
+function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, mediaData) {
   try {
-    var actsSummary = (data.activities || []).slice(0, 40).map(function(a) {
-      return a.code + ' | ' + a.title + ' | Ngày: ' + a.date + ' | VĐV: ' + a.participants + ' | HC: ' + a.goldMedals + 'V/' + a.silverMedals + 'B/' + a.bronzeMedals + 'Đ';
+    var actsSummary = (data.activities || []).slice(0, 50).map(function(a) {
+      return a.code + ' | ' + a.title + ' | Ngày: ' + a.date + ' | Môn: ' + (a.sport || '') + ' | Cấp: ' + (a.category || '') + ' | VĐV: ' + (a.participants || 0) + ' | HC: ' + (a.goldMedals || 0) + 'V/' + (a.silverMedals || 0) + 'B/' + (a.bronzeMedals || 0) + 'Đ | KP: ' + (a.budgetTotal || 0);
     }).join('\n');
 
-    var prompt = 'Bạn là Thư ký riêng của anh Trần Quốc Được (Cán bộ TDTT Phường Tân Khai). Hãy phân tích yêu cầu của sếp và trả về DUY NHẤT 1 JSON hợp lệ (không markdown):\n' +
-      '{"action":"delete_activity|update_activity|audit|export_report|reply_only","codeOrQuery":"","updates":{},"isParty":false,"month":0,"quarter":0,"reply":"Câu trả lời ngắn gọn, lịch sự bằng tiếng Việt"}\n\n' +
-      'Danh sách giải hiện tại:\n' + actsSummary + '\n\nYêu cầu của sếp: ' + userText;
+    var clubsSummary = (data.clubs || []).map(function(c) {
+      return (c.code || c.id) + ' | ' + c.name + ' | Môn: ' + c.sport + ' | Chủ nhiệm: ' + (c.leader || '') + ' (' + (c.phone || '') + ') | HV: ' + (c.membersCount || 0);
+    }).join('\n');
+
+    var facSummary = (data.facilities || []).map(function(f) {
+      return f.id + ' | ' + f.name + ' | ' + f.location + ' | Tình trạng: ' + f.status + ' | Khai thác: ' + (f.usageRate || 0) + '%';
+    }).join('\n');
+
+    var budgetSummary = (data.budgetItems || []).map(function(b) {
+      return (b.code || b.id) + ' | ' + b.title + ' | Dự toán: ' + (b.budgetEstimated || 0) + ' | Thực chi: ' + (b.budgetActual || 0) + ' | ' + (b.status || '');
+    }).join('\n');
+
+    var todayStr = Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy');
+
+    var systemInstruction =
+      'Bạn là Thư ký AI chuyên trách Thể dục Thể thao Phường Tân Khai. Ngày hôm nay: ' + todayStr + '.\n' +
+      'QUY TẮC BẮT BUỘC:\n' +
+      '1. TUYỆT ĐỐI KHÔNG BAO GIỜ viết hay nhắc tên thật của người dùng trong câu trả lời chat; chỉ xưng "em" và gọi người dùng là "Sếp".\n' +
+      '2. Không bịa số liệu; tính toán chính xác dựa trên dữ liệu hệ thống bên dưới.\n' +
+      '3. Nếu người dùng gửi ẢNH công văn / điều lệ / PDF hoặc TIN NHẮN THOẠI, hãy đọc/nghe kỹ để thực hiện đúng ý định (tạo giải, cập nhật, hoặc tóm tắt).\n' +
+      '4. Trả về DUY NHẤT 1 JSON hợp lệ (không markdown):\n' +
+      '{\n' +
+      '  "action": "add_activity | update_activity | delete_activity | add_club | add_schedule | update_facility | add_budget | audit | export_report | draft_document | reply_only",\n' +
+      '  "codeOrQuery": "",\n' +
+      '  "newActivity": {"title":"","date":"dd/MM/yyyy","sport":"","category":"Cấp phường|Cấp thành phố|Hành chính","participants":60,"location":"Trung tâm Dịch vụ tổng hợp","goldMedals":0,"silverMedals":0,"bronzeMedals":0,"budgetTotal":0,"achievementNote":""},\n' +
+      '  "updates": {},\n' +
+      '  "newClub": {"name":"","sport":"","leader":"","phone":"","membersCount":20,"location":""},\n' +
+      '  "newSchedule": {"clubName":"","sport":"","days":"","location":"","description":""},\n' +
+      '  "facilityUpdate": {"query":"","status":"Hoạt động tốt|Bảo trì định kỳ|Cần nâng cấp","note":"","usageRate":80},\n' +
+      '  "newBudget": {"title":"","budgetEstimated":0,"budgetActual":0,"source":"Ngân sách Phường","refDoc":"","status":"Dự toán mới","note":""},\n' +
+      '  "isParty": false,\n' +
+      '  "month": 0,\n' +
+      '  "quarter": 0,\n' +
+      '  "docDraft": {"title":"","recipient":"","htmlBody":""},\n' +
+      '  "reply": "Câu trả lời ngắn gọn, rõ ràng bằng tiếng Việt (có thể dùng thẻ <b>, <i>)"\n' +
+      '}\n\n' +
+      '=== DỮ LIỆU GIẢI ĐẤU ===\n' + (actsSummary || '(Trống)') + '\n\n' +
+      '=== CÂU LẠC BỘ ===\n' + (clubsSummary || '(Trống)') + '\n\n' +
+      '=== CƠ SỞ VẬT CHẤT ===\n' + (facSummary || '(Trống)') + '\n\n' +
+      '=== KINH PHÍ ===\n' + (budgetSummary || '(Trống)') + '\n\n' +
+      'Yêu cầu của Sếp: ' + (userText || (mediaData && mediaData.mediaKind === 'voice' ? '[Hãy nghe tin nhắn thoại đính kèm và thực hiện yêu cầu]' : '[Hãy đọc ảnh/tài liệu đính kèm và trích xuất thông tin hoặc thêm giải nếu là công văn tổ chức giải]'));
+
+    var parts = [{ text: systemInstruction }];
+    if (mediaData && mediaData.base64 && mediaData.mimeType) {
+      parts.push({
+        inlineData: {
+          mimeType: mediaData.mimeType,
+          data: mediaData.base64
+        }
+      });
+    }
 
     var preferredModel = PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || (data.telegramSettings && data.telegramSettings.geminiModel) || 'gemini-3.1-pro-preview';
     var modelCandidates = [preferredModel, 'gemini-3.8-flash', 'gemini-3.1-pro-preview', 'gemini-2.5-flash'];
@@ -1178,7 +1362,7 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey) {
         method: 'post',
         contentType: 'application/json',
         payload: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
+          contents: [{ parts: parts }],
           generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
         }),
         muteHttpExceptions: true
@@ -1194,6 +1378,26 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey) {
     if (!rawOut) return false;
     var cmd = JSON.parse(rawOut);
 
+    if (cmd.action === 'add_activity' && cmd.newActivity && cmd.newActivity.title) {
+      var na = cmd.newActivity;
+      var formText =
+        'Tên giải: ' + na.title + '\n' +
+        'Ngày: ' + (na.date || todayStr) + '\n' +
+        'Bộ môn: ' + (na.sport || '') + '\n' +
+        'Số VĐV: ' + (na.participants || 60) + '\n' +
+        'Địa điểm: ' + (na.location || 'Trung tâm Dịch vụ tổng hợp') + '\n' +
+        'Huy chương: ' + (na.goldMedals || 0) + ' vàng, ' + (na.silverMedals || 0) + ' bạc, ' + (na.bronzeMedals || 0) + ' đồng\n' +
+        'Kinh phí: ' + (na.budgetTotal || 0) + '\n' +
+        'Ghi chú: ' + (na.achievementNote || '');
+      var addRes = parseAndAddNewActivity(formText, data);
+      if (addRes.success) {
+        if (na.category) addRes.activity.category = na.category;
+        saveAppData(data);
+        sendTelegramMessage(botToken, chatId, '✅ <b>ĐÃ THÊM GIẢI ĐẤU TỰ ĐỘNG!</b>\n\n🏆 <b>' + addRes.activity.code + '</b> - ' + addRes.activity.title + '\n📅 Ngày: ' + addRes.activity.date + ' | 👥 ' + addRes.activity.participants + ' VĐV\n🥇 Thành tích: ' + formatMedalsClearTextGAS(addRes.activity) + (cmd.reply ? ('\n\n💬 ' + cmd.reply) : ''));
+        return true;
+      }
+    }
+
     if (cmd.action === 'delete_activity' && cmd.codeOrQuery) {
       var dRes = deleteActivityByQuery(cmd.codeOrQuery, data);
       if (dRes.success) {
@@ -1204,6 +1408,7 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey) {
       }
       return true;
     }
+
     if (cmd.action === 'update_activity' && cmd.codeOrQuery && cmd.updates) {
       var qUpd = String(cmd.codeOrQuery).toLowerCase().trim();
       var actsArr = data.activities || [];
@@ -1218,7 +1423,7 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey) {
         sendTelegramMessage(botToken, chatId, '⚠️ Không tìm thấy giải đấu "' + cmd.codeOrQuery + '" để cập nhật.');
         return true;
       }
-      var allowedFields = ['title', 'date', 'sport', 'participants', 'location', 'achievementNote', 'goldMedals', 'silverMedals', 'bronzeMedals'];
+      var allowedFields = ['title', 'date', 'sport', 'category', 'participants', 'location', 'achievementNote', 'goldMedals', 'silverMedals', 'bronzeMedals', 'budgetTotal'];
       for (var uf = 0; uf < allowedFields.length; uf++) {
         var fName = allowedFields[uf];
         if (cmd.updates[fName] !== undefined) targetAct[fName] = cmd.updates[fName];
@@ -1228,19 +1433,109 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey) {
       sendTelegramMessage(botToken, chatId, '✏️ ' + (cmd.reply || ('Đã cập nhật giải ' + targetAct.code + ' - ' + targetAct.title + ' thành công!')));
       return true;
     }
-    if (cmd.action === 'audit') {
-      sendTelegramMessage(botToken, chatId, auditSystemDataAndReport(data, userText.toLowerCase()));
+
+    if (cmd.action === 'add_club' && cmd.newClub && cmd.newClub.name) {
+      if (!data.clubs) data.clubs = [];
+      var nc = cmd.newClub;
+      var clubObj = {
+        id: 'club-' + new Date().getTime(),
+        code: 'CLB-' + String(data.clubs.length + 1).padStart(2, '0'),
+        name: nc.name,
+        sport: nc.sport || 'Thể thao tổng hợp',
+        leader: nc.leader || 'Đang cập nhật',
+        phone: nc.phone || '',
+        membersCount: parseInt(nc.membersCount) || 20,
+        location: nc.location || 'Phường Tân Khai',
+        status: 'active',
+        establishedYear: new Date().getFullYear()
+      };
+      data.clubs.unshift(clubObj);
+      saveAppData(data);
+      sendTelegramMessage(botToken, chatId, '🤝 <b>ĐÃ THÊM CLB MỚI:</b> ' + clubObj.name + ' (' + clubObj.membersCount + ' HV).\n' + (cmd.reply || ''));
       return true;
     }
+
+    if (cmd.action === 'add_schedule' && cmd.newSchedule && cmd.newSchedule.clubName) {
+      if (!data.schedules) data.schedules = [];
+      var ns = cmd.newSchedule;
+      var schedObj = {
+        id: 'sched-' + new Date().getTime(),
+        days: ns.days || 'Thứ 7 & Chủ nhật',
+        clubName: ns.clubName,
+        sport: ns.sport || 'Thể thao tổng hợp',
+        location: ns.location || 'Trung tâm Dịch vụ tổng hợp',
+        description: ns.description || 'Sinh hoạt tập luyện định kỳ'
+      };
+      data.schedules.unshift(schedObj);
+      saveAppData(data);
+      sendTelegramMessage(botToken, chatId, '📅 <b>ĐÃ THÊM LỊCH TẬP MỚI:</b> ' + schedObj.clubName + ' (' + schedObj.days + ').');
+      return true;
+    }
+
+    if (cmd.action === 'update_facility' && cmd.facilityUpdate && cmd.facilityUpdate.query) {
+      var facQ = String(cmd.facilityUpdate.query).toLowerCase();
+      var facs = data.facilities || [];
+      var fTarget = null;
+      for (var fi = 0; fi < facs.length; fi++) {
+        if ((facs[fi].name || '').toLowerCase().indexOf(facQ) !== -1 || (facs[fi].location || '').toLowerCase().indexOf(facQ) !== -1) {
+          fTarget = facs[fi];
+          break;
+        }
+      }
+      if (!fTarget) {
+        sendTelegramMessage(botToken, chatId, '⚠️ Không tìm thấy sân bãi phù hợp với "' + cmd.facilityUpdate.query + '".');
+        return true;
+      }
+      if (cmd.facilityUpdate.status) fTarget.status = cmd.facilityUpdate.status;
+      if (cmd.facilityUpdate.note) fTarget.note = cmd.facilityUpdate.note;
+      if (cmd.facilityUpdate.usageRate !== undefined) fTarget.usageRate = cmd.facilityUpdate.usageRate;
+      saveAppData(data);
+      sendTelegramMessage(botToken, chatId, '🏟️ <b>ĐÃ CẬP NHẬT SÂN BÃI:</b> ' + fTarget.name + ' → <b>' + fTarget.status + '</b>.');
+      return true;
+    }
+
+    if (cmd.action === 'add_budget' && cmd.newBudget && cmd.newBudget.title) {
+      if (!data.budgetItems) data.budgetItems = [];
+      var nb = cmd.newBudget;
+      var bgtObj = {
+        id: 'bgt-' + new Date().getTime(),
+        code: 'KP-' + String(data.budgetItems.length + 1).padStart(2, '0'),
+        title: nb.title,
+        year: new Date().getFullYear(),
+        source: nb.source || 'Ngân sách Phường',
+        budgetEstimated: parseInt(nb.budgetEstimated) || 0,
+        budgetActual: parseInt(nb.budgetActual) || 0,
+        refDoc: nb.refDoc || 'Đề xuất mới',
+        status: nb.status || 'Dự toán mới',
+        note: nb.note || ''
+      };
+      data.budgetItems.unshift(bgtObj);
+      saveAppData(data);
+      sendTelegramMessage(botToken, chatId, '💰 <b>ĐÃ GHI NHẬN KHOẢN KINH PHÍ MỚI:</b> ' + bgtObj.code + ' - ' + bgtObj.title + ' (' + bgtObj.budgetEstimated.toLocaleString('vi-VN') + ' đ).');
+      return true;
+    }
+
+    if (cmd.action === 'audit') {
+      sendTelegramMessage(botToken, chatId, auditSystemDataAndReport(data, (userText || '').toLowerCase()));
+      return true;
+    }
+
     if (cmd.action === 'export_report') {
       var m = cmd.month || (new Date().getMonth() + 1);
       var q = cmd.quarter || 1;
       var pType = cmd.quarter ? 'quarter' : 'month';
       var blob = generateReportWordBlob(data, !!cmd.isParty, pType, m, q, new Date().getFullYear());
-      var fname = 'BaoCao_' + (cmd.isParty ? 'ChiBo' : 'TDTT') + '_T' + m + '_TranQuocDuoc.doc';
-      sendTelegramDocument(botToken, chatId, blob, fname, cmd.reply || 'Em gửi sếp file báo cáo mới nhất ạ!');
+      var fname = 'BaoCao_' + (cmd.isParty ? 'ChiBo' : 'TDTT') + '_T' + m + '_TanKhai.doc';
+      sendTelegramDocument(botToken, chatId, blob, fname, cmd.reply || 'Em gửi Sếp file báo cáo mới nhất ạ!');
       return true;
     }
+
+    if (cmd.action === 'draft_document' && cmd.docDraft && cmd.docDraft.htmlBody) {
+      var dBlob = buildDraftDocumentWordBlob(cmd.docDraft.title, cmd.docDraft.htmlBody, cmd.docDraft.recipient);
+      sendTelegramDocument(botToken, chatId, dBlob, 'DuThao_VanBan_TDTT.doc', cmd.reply || 'Em đã soạn xong bản dự thảo Word gửi Sếp xem qua ạ!');
+      return true;
+    }
+
     if (cmd.reply) {
       sendTelegramMessage(botToken, chatId, cmd.reply);
       return true;
