@@ -14,7 +14,7 @@ const DB_CELL           = 'A1';
 const DB_META_CELL      = 'B1';
 const CHUNK_SIZE        = 45000;
 const MAX_BACKUPS       = 3;
-const CURRENT_VERSION   = '4.5';
+const CURRENT_VERSION   = '4.6';
 
 /**
  * ==============================================================================
@@ -91,15 +91,15 @@ function doGet(e) {
 
           if (curGemKey) {
             try {
-              var disc = discoverGeminiModels(curGemKey, true);
-              verifyInfo.fastModels = (disc.fast || []).slice(0, 3);
-              verifyInfo.proModels = (disc.pro || []).slice(0, 3);
-              var testCandidates = [].concat(disc.fast || [], disc.pro || []);
+              var singlePlan = pickSingleLightModel(curGemKey, true);
+              verifyInfo.fastModels = (singlePlan.fast || []).slice(0, 3);
+              verifyInfo.proModels = [];
+              var testCandidates = singlePlan.candidates || [];
               if (testCandidates.length === 0) {
-                verifyInfo.geminiError = disc.error || 'Không tìm thấy model Gemini nào khả dụng cho API Key này.';
+                verifyInfo.geminiError = singlePlan.discoverError || 'Không tìm thấy model Gemini nhẹ nào khả dụng cho API Key này.';
               } else {
                 var lastVErr = '';
-                for (var ti = 0; ti < Math.min(3, testCandidates.length); ti++) {
+                for (var ti = 0; ti < Math.min(2, testCandidates.length); ti++) {
                   var probeM = testCandidates[ti];
                   var gmUrl = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(probeM) + ':generateContent?key=' + encodeURIComponent(curGemKey);
                   var gmResp = UrlFetchApp.fetch(gmUrl, {
@@ -971,7 +971,9 @@ function handleTelegramWebhook(update) {
 
     var chatId = String(msgObj.chat.id);
     var rawText = (msgObj.text || msgObj.caption || '').trim();
-    var lowerText = rawText.toLowerCase();
+    if (typeof rawText.normalize === 'function') rawText = rawText.normalize('NFC');
+    var lowerText = rawText.toLowerCase().replace(/\s+/g, ' ').replace(/^\/([a-z0-9_]+)@[a-z0-9_]+/, '/$1').trim();
+    var cmdText = lowerText.replace(/[.!?…]+$/, '').trim();
 
     var scriptProps = PropertiesService.getScriptProperties();
     var data = getAppData() || {};
@@ -981,6 +983,8 @@ function handleTelegramWebhook(update) {
     debugLog.myChatId = myChatId;
     debugLog.tokenPrefix = token ? String(token).substring(0, 6) : '';
     debugLog.textPreview = rawText.substring(0, 60);
+    debugLog.stage = 'received';
+    saveWebhookDebugLog(debugLog);
     if (!token) {
       debugLog.stage = 'no_bot_token';
       saveWebhookDebugLog(debugLog);
@@ -1112,22 +1116,24 @@ function handleTelegramWebhook(update) {
     }
 
     // 3D. NHÓM LỆNH: RÀ SOÁT & KIỂM TRA SAI SÓT DỮ LIỆU / BÁO CÁO
-    if (lowerText.indexOf('rà soát') === 0 || lowerText.indexOf('ra soat') === 0 || lowerText.indexOf('kiểm tra báo cáo') === 0 || lowerText === '/rasoat' || lowerText === 'rà soát chưa') {
-      var auditMsg = auditSystemDataAndReport(data, lowerText);
+    if (cmdText.indexOf('rà soát') === 0 || cmdText.indexOf('ra soat') === 0 || cmdText.indexOf('kiểm tra báo cáo') === 0 || cmdText === '/rasoat') {
+      var auditMsg = auditSystemDataAndReport(data, cmdText);
       sendTelegramMessage(token, chatId, auditMsg);
+      debugLog.stage = 'quick_audit_ok';
+      saveWebhookDebugLog(debugLog);
       return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
     // 4. NHÓM LỆNH: MENU HƯỚNG DẪN CHỈ KHI GÕ ĐÚNG LỆNH CHÀO/MENU (Tránh lặp spam)
-    if (lowerText === '/start' || lowerText === '/help' || lowerText === 'menu' || lowerText === 'hướng dẫn' || lowerText === 'huong dan' || lowerText === 'hi' || lowerText === 'hello') {
+    if (cmdText === '/start' || cmdText === '/help' || cmdText === '/menu' || cmdText === 'menu' || cmdText === 'hướng dẫn' || cmdText === 'huong dan' || cmdText === 'hi' || cmdText === 'hello') {
       var helpMsg = '👋 <b>KÍNH CHÀO SẾP!</b>\n' +
-                    '<i>Em là Trợ lý AI Gemini Quản lý TDTT Phường Tân Khai.</i>\n\n' +
+                    '<i>Em là Trợ lý AI Gemini (bản Nhẹ &amp; Nhanh) Quản lý TDTT Phường Tân Khai.</i>\n\n' +
                     'Sếp có thể nhắn chữ, <b>gửi ảnh công văn</b> hoặc <b>nhắn tin thoại (Voice)</b> cho em:\n\n' +
                     '1️⃣ <b>Thêm / Sửa / Xóa giải:</b> Nhắn tự nhiên hoặc <code>Thêm giải</code> · <code>Xóa giải T-28</code> · <code>Sửa giải T-29 | VĐV: 90</code>\n' +
                     '2️⃣ <b>Đọc ảnh công văn / Tin nhắn thoại:</b> Gửi thẳng ảnh điều lệ hoặc giữ mic nói để em tự tạo giải/tóm tắt\n' +
                     '3️⃣ <b>Rà soát & Xuất báo cáo:</b> <code>Rà soát báo cáo</code> · <code>Báo cáo chi bộ tháng 9</code> · <code>Báo cáo TDTT tháng 10</code>\n' +
                     '4️⃣ <b>Soạn văn bản:</b> <i>"Soạn tờ trình xin kinh phí giải bóng đá 20 triệu"</i> (gửi file Word)\n' +
-                    '5️⃣ <b>KPI · Giải mới nhất · CLB · Hỏi đáp:</b> Gõ <code>KPI</code>, <code>Mới nhất</code>, <code>CLB</code> hoặc hỏi tự nhiên bất kỳ!';
+                    '5️⃣ <b>KPI · Giải mới nhất · CLB · Hỏi đáp:</b> Gõ <code>KPI</code>, <code>Giải mới nhất</code>, <code>CLB</code> hoặc hỏi tự nhiên bất kỳ!';
       sendTelegramMessage(token, chatId, helpMsg);
       debugLog.stage = 'quick_menu_ok';
       saveWebhookDebugLog(debugLog);
@@ -1135,14 +1141,14 @@ function handleTelegramWebhook(update) {
     }
 
     // 4B. CÁC LỆNH TRA CỨU / XUẤT FILE NHANH TỨC THÌ (Chạy trực tiếp 0.2s, không tốn quota Gemini)
-    if (lowerText === '/kpi' || lowerText === 'kpi' || lowerText === 'tiến độ' || lowerText === 'tien do' || lowerText === 'chỉ tiêu' || lowerText === 'chi tieu' || lowerText === 'chỉ tiêu năm') {
+    if (cmdText === '/kpi' || cmdText === 'kpi' || cmdText === 'tiến độ' || cmdText === 'tien do' || cmdText === 'chỉ tiêu' || cmdText === 'chi tieu' || cmdText === 'chỉ tiêu năm') {
       sendTelegramMessage(token, chatId, generateKpiStatusMessage(data));
       debugLog.stage = 'quick_kpi_ok';
       saveWebhookDebugLog(debugLog);
       return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
-    if (lowerText === '/latest' || lowerText === 'mới nhất' || lowerText === 'moi nhat' || lowerText === 'giải mới nhất' || lowerText === 'giai moi nhat') {
+    if (cmdText === '/latest' || cmdText === 'mới nhất' || cmdText === 'moi nhat' || cmdText === 'giải mới nhất' || cmdText === 'giai moi nhat' || cmdText === 'giải gần nhất') {
       var actsQuick = data.activities || [];
       if (actsQuick.length === 0) {
         sendTelegramMessage(token, chatId, 'Hệ thống hiện chưa ghi nhận giải đấu nào.');
@@ -1164,7 +1170,7 @@ function handleTelegramWebhook(update) {
       return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
-    if (lowerText === '/clb' || lowerText === 'clb' || lowerText === 'danh bạ' || lowerText === 'danh ba' || lowerText === 'danh bạ clb') {
+    if (cmdText === '/clb' || cmdText === 'clb' || cmdText === 'danh bạ' || cmdText === 'danh ba' || cmdText === 'danh bạ clb' || cmdText === 'câu lạc bộ') {
       var clubsQ = data.clubs || [];
       var clbQMsg = '🤝 <b>MẠNG LƯỚI CÂU LẠC BỘ TDTT CƠ SỞ (' + clubsQ.length + ' CLB):</b>\n\n';
       for (var cq = 0; cq < clubsQ.length; cq++) {
@@ -1572,14 +1578,11 @@ function buildDraftDocumentWordBlob(docTitle, docBodyHtml, recipient) {
 }
 
 /**
- * Tự động dò danh sách model Gemini hoạt động trên API Key và phân loại Nhanh (Flash) vs Chuyên sâu (Pro)
+ * Chọn duy nhất model Gemini nhẹ nhất, nhanh nhất, ổn định lâu dài cho gói miễn phí
+ * (Ưu tiên gemini-3.5-flash-lite / flash-lite, tránh các model thử nghiệm quá tải)
  */
 function normalizeGeminiModeSetting(modeStr) {
-  var m = String(modeStr || 'auto').trim();
-  if (!m || m === 'gemini-3.8-flash' || m === 'gemini-2.5-flash' || m === 'gemini-2.5-pro' || m === 'gemini-3.1-pro-preview' || m === 'gemini-2.0-flash') {
-    return 'auto';
-  }
-  return m;
+  return 'flash_lite';
 }
 
 function extractGeminiErrorMessage(att) {
@@ -1593,18 +1596,21 @@ function extractGeminiErrorMessage(att) {
   return msg;
 }
 
-function scoreGeminiModelId(id) {
+function scoreLightModelId(id) {
   var lower = String(id || '').toLowerCase();
-  var ver = 2.5;
+  var score = 0;
+  if (lower === 'gemini-3.5-flash-lite') score += 500;
+  else if (lower === 'gemini-flash-lite-latest') score += 450;
+  else if (lower.indexOf('flash-lite') !== -1) score += 400;
+  else if (lower === 'gemini-flash-latest') score += 300;
+  else if (lower.indexOf('flash') !== -1) score += 200;
+
   var vm = lower.match(/gemini-(\d+)(?:\.(\d+))?/);
   if (vm) {
-    ver = parseFloat(vm[1] + '.' + (vm[2] || '0'));
-  } else if (lower.indexOf('-latest') !== -1) {
-    ver = 2.95;
+    score += parseFloat(vm[1] + '.' + (vm[2] || '0')) * 10;
   }
-  if (lower.indexOf('-lite') !== -1) ver -= 0.02;
-  if (lower.indexOf('preview') !== -1 || lower.indexOf('-exp') !== -1) ver -= 0.01;
-  return ver;
+  if (lower.indexOf('preview') !== -1 || lower.indexOf('-exp') !== -1) score -= 25;
+  return score;
 }
 
 function discoverGeminiModels(geminiKey, forceRefresh) {
@@ -1612,17 +1618,17 @@ function discoverGeminiModels(geminiKey, forceRefresh) {
   var keyPrefix = String(geminiKey || '').substring(0, 10);
   if (!forceRefresh) {
     try {
-      var rawCache = sp.getProperty('DISCOVERED_GEMINI_MODELS_V1');
+      var rawCache = sp.getProperty('DISCOVERED_GEMINI_LIGHT_V2');
       if (rawCache) {
         var cached = JSON.parse(rawCache);
-        if (cached && cached.keyPrefix === keyPrefix && cached.at && (Date.now() - cached.at < 6 * 3600 * 1000) && ((cached.fast && cached.fast.length) || (cached.pro && cached.pro.length))) {
+        if (cached && cached.keyPrefix === keyPrefix && cached.at && (Date.now() - cached.at < 12 * 3600 * 1000) && cached.fast && cached.fast.length) {
           return cached;
         }
       }
     } catch (eC) {}
   }
 
-  var res = { keyPrefix: keyPrefix, at: Date.now(), fast: [], pro: [], error: '' };
+  var res = { keyPrefix: keyPrefix, at: Date.now(), fast: [], error: '' };
   try {
     var listResp = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(geminiKey), { muteHttpExceptions: true });
     if (listResp.getResponseCode() !== 200) {
@@ -1632,7 +1638,6 @@ function discoverGeminiModels(geminiKey, forceRefresh) {
     var listJson = JSON.parse(listResp.getContentText() || '{}');
     var rawModels = listJson.models || [];
     var fastList = [];
-    var proList = [];
     for (var i = 0; i < rawModels.length; i++) {
       var m = rawModels[i];
       var methods = m.supportedGenerationMethods || [];
@@ -1640,43 +1645,30 @@ function discoverGeminiModels(geminiKey, forceRefresh) {
       var id = String(m.name || '').replace(/^models\//, '');
       var lower = id.toLowerCase();
       if (lower.indexOf('gemini-') !== 0) continue;
-      if (/(tts|image|embedding|gemma|learnlm|robotics|veo|imagen|aqa|audio|live|computer-use|customtools)/i.test(lower)) continue;
-      if (lower.indexOf('pro') !== -1) proList.push(id);
-      else fastList.push(id);
+      // Loại bỏ model nặng, model pro, media chuyên biệt và các bản thử nghiệm codename (argon/carbon/hydrogen...)
+      if (/(pro|tts|image|embedding|gemma|learnlm|robotics|veo|imagen|aqa|audio|live|computer-use|customtools|argon|carbon|hydrogen|helium|lithium|oxygen|nitrogen|boron|neon|silicon|sodium)/i.test(lower)) continue;
+      if (lower.indexOf('flash') === -1) continue;
+      fastList.push(id);
     }
-    var sortByScore = function(a, b) { return scoreGeminiModelId(b) - scoreGeminiModelId(a); };
-    fastList.sort(sortByScore);
-    proList.sort(sortByScore);
+    fastList.sort(function(a, b) { return scoreLightModelId(b) - scoreLightModelId(a); });
     res.fast = fastList;
-    res.pro = proList;
-    try { sp.setProperty('DISCOVERED_GEMINI_MODELS_V1', JSON.stringify(res)); } catch (eS) {}
+    try { sp.setProperty('DISCOVERED_GEMINI_LIGHT_V2', JSON.stringify(res)); } catch (eS) {}
   } catch (err) {
     res.error = 'ListModels exception: ' + err.toString();
   }
   return res;
 }
 
-function selectTierForPrompt(userText, hasMedia) {
-  if (hasMedia) return 'pro';
-  var txt = String(userText || '').trim();
-  if (txt.length > 100) return 'pro';
-  if (/(soạn|tờ trình|kế hoạch|điều lệ|công văn|nghị quyết|phân tích|đánh giá|chuyên sâu|đề xuất|chiến lược|tham mưu|so sánh|nhận xét|xu hướng|tổng hợp|rà soát|vì sao|tại sao|chi tiết|kiểm tra kỹ|dự báo)/i.test(txt)) {
-    return 'pro';
-  }
-  return 'fast';
-}
-
-function pickOrderedGeminiModels(geminiKey, modeSetting, userText, hasMedia, forceRefresh) {
-  var mode = normalizeGeminiModeSetting(modeSetting);
+function pickSingleLightModel(geminiKey, forceRefresh) {
   var disc = discoverGeminiModels(geminiKey, forceRefresh);
   var fast = disc.fast || [];
-  var pro = disc.pro || [];
-  var tier = (mode === 'pro') ? 'pro' : ((mode === 'fast') ? 'fast' : selectTierForPrompt(userText, hasMedia));
-  var ordered = (tier === 'pro' && pro.length > 0) ? pro.concat(fast) : fast.concat(pro);
-  if (ordered.length === 0) {
-    ordered = ['gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-pro-latest'];
+  var candidates = [];
+  if (fast.length > 0) {
+    candidates = fast.slice(0, 2);
+  } else {
+    candidates = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest'];
   }
-  return { tier: tier, candidates: ordered, fast: fast, pro: pro, discoverError: disc.error || '' };
+  return { tier: 'flash_lite', candidates: candidates, fast: fast, discoverError: disc.error || '' };
 }
 
 /**
@@ -1742,8 +1734,7 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, me
     }
 
     var spGem = PropertiesService.getScriptProperties();
-    var preferredMode = normalizeGeminiModeSetting((data.telegramSettings && data.telegramSettings.geminiModel) || spGem.getProperty('GEMINI_MODEL') || 'auto');
-    var plan = pickOrderedGeminiModels(geminiKey, preferredMode, userText, !!mediaData, false);
+    var plan = pickSingleLightModel(geminiKey, false);
     if (debugLog) debugLog.tierUsed = plan.tier;
 
     var tried = {};
@@ -1768,10 +1759,10 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, me
       });
     };
 
-    var queue = plan.candidates.slice(0, 6);
+    var queue = plan.candidates.slice(0, 2);
     for (var mi = 0; mi < queue.length; mi++) {
-      if (Date.now() - startMs > 20000) {
-        if (!lastErrMsg) lastErrMsg = 'Timeout quá 20s';
+      if (Date.now() - startMs > 15000) {
+        if (!lastErrMsg) lastErrMsg = 'Timeout quá 15s';
         break;
       }
       var mName = queue[mi];
@@ -1795,17 +1786,15 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, me
       var code = attempt.getResponseCode();
       lastErrMsg = mName + ' -> ' + extractGeminiErrorMessage(attempt);
 
-      // Nếu key sai / hết quyền thì dừng sớm ngay
       if (code === 401 || code === 403 || (code === 400 && lastErrMsg.indexOf('API key') !== -1)) {
         break;
       }
 
-      // Nếu model trong cache bị 404 (Google vừa ngừng model), làm mới danh sách /v1beta/models và chạy ngay danh sách mới
-      if (code === 404 && !didForceRefresh && (Date.now() - startMs <= 16000)) {
+      if (code === 404 && !didForceRefresh && (Date.now() - startMs <= 12000)) {
         didForceRefresh = true;
-        var freshPlan = pickOrderedGeminiModels(geminiKey, preferredMode, userText, !!mediaData, true);
+        var freshPlan = pickSingleLightModel(geminiKey, true);
         if (freshPlan.candidates && freshPlan.candidates.length) {
-          queue = freshPlan.candidates.slice(0, 6);
+          queue = freshPlan.candidates.slice(0, 2);
           mi = -1;
         }
       }
