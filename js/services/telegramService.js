@@ -295,12 +295,11 @@ export function renderTelegramSettingsFormHtml(settings) {
               <input id="tg_gemini_api_key" type="password" placeholder="Dán API Key (AIza...) từ aistudio.google.com" value="${settings.geminiApiKey || ''}" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-white" />
             </div>
             <div>
-              <label class="block font-bold mb-1 text-slate-800 dark:text-slate-200">Model AI chạy Bot</label>
+              <label class="block font-bold mb-1 text-slate-800 dark:text-slate-200">Chế độ chọn Model AI</label>
               <select id="tg_gemini_model" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white">
-                <option value="gemini-2.5-flash" ${!settings.geminiModel || settings.geminiModel === 'gemini-3.8-flash' || settings.geminiModel === 'gemini-2.5-flash' ? 'selected' : ''}>Gemini 2.5 Flash (Nhanh &amp; Ổn định - Khuyên dùng)</option>
-                <option value="gemini-2.5-pro" ${settings.geminiModel === 'gemini-2.5-pro' ? 'selected' : ''}>Gemini 2.5 Pro (Phân tích sâu)</option>
-                <option value="gemini-3.1-pro-preview" ${settings.geminiModel === 'gemini-3.1-pro-preview' ? 'selected' : ''}>Gemini 3.1 Pro Preview</option>
-                <option value="gemini-2.0-flash" ${settings.geminiModel === 'gemini-2.0-flash' ? 'selected' : ''}>Gemini 2.0 Flash</option>
+                <option value="auto" ${!settings.geminiModel || !['fast', 'pro'].includes(settings.geminiModel) ? 'selected' : ''}>Tự động thông minh (Nhẹ cho hỏi nhanh · Cao cấp cho phân tích sâu)</option>
+                <option value="fast" ${settings.geminiModel === 'fast' ? 'selected' : ''}>Luôn ưu tiên tốc độ nhanh (Flash / Flash-Lite)</option>
+                <option value="pro" ${settings.geminiModel === 'pro' ? 'selected' : ''}>Luôn ưu tiên phân tích chuyên sâu (Pro)</option>
               </select>
             </div>
           </div>
@@ -507,8 +506,8 @@ export async function activateTelegramWebhook() {
       state.apiUrl = apiUrl;
       saveAll();
 
-      // Đồng bộ ngay botToken, chatId, Gemini Key/Model lên Google Apps Script + Sheet trước khi gắn Webhook
-      const normModel = (!settings.geminiModel || settings.geminiModel === 'gemini-3.8-flash') ? 'gemini-2.5-flash' : settings.geminiModel;
+      // Đồng bộ ngay botToken, chatId, Gemini Key & chế độ Auto-Model lên Google Apps Script + Sheet trước khi gắn Webhook
+      const normModel = ['auto', 'fast', 'pro'].includes(settings.geminiModel) ? settings.geminiModel : 'auto';
       try {
         await Promise.all([
           fetch(apiUrl + (apiUrl.includes('?') ? '&' : '?') + 'action=saveTelegramToken&botToken=' + encodeURIComponent(botToken) + '&chatId=' + encodeURIComponent(settings.chatId || '6403485662') + (settings.geminiApiKey ? '&geminiKey=' + encodeURIComponent(settings.geminiApiKey) : '') + '&geminiModel=' + encodeURIComponent(normModel)),
@@ -570,15 +569,21 @@ export async function checkTelegramWebhookStatus() {
 
           if (gasInfo) {
             msg += `• Phiên bản Google Apps Script đang chạy: v${gasInfo.version || '?'}\n`;
-            if (gasInfo.version && parseFloat(gasInfo.version) < 4.4) {
-              msg += `\n⚠️ CẢNH BÁO QUAN TRỌNG:\nGoogle Apps Script trên Drive của Sếp vẫn đang chạy bản cũ (v${gasInfo.version}). Sếp cần copy toàn bộ mã trong tệp Code.gs (v4.4) dán vào Apps Script và chọn Deploy → Manage deployments → Edit → New version → Deploy!\n`;
+            if (gasInfo.version && parseFloat(gasInfo.version) < 4.5) {
+              msg += `\n⚠️ CẢNH BÁO QUAN TRỌNG:\nGoogle Apps Script trên Drive của Sếp vẫn đang chạy bản cũ (v${gasInfo.version}). Sếp cần copy toàn bộ mã trong tệp Code.gs (v4.5) dán vào Apps Script và chọn Deploy → Manage deployments → Edit → New version → Deploy!\n`;
             } else {
               msg += `• Bot Token trên Drive: ${gasInfo.hasBotToken ? 'Đã lưu (' + (gasInfo.botTokenPrefix || '') + '...)' : 'CHƯA CÓ'}\n`;
-              msg += `• Gemini Key trên Drive: ${gasInfo.hasGeminiKey ? 'Đã lưu' : 'CHƯA CÓ'}${gasInfo.geminiModel ? ' (' + gasInfo.geminiModel + ')' : ''}\n`;
+              msg += `• Gemini Key trên Drive: ${gasInfo.hasGeminiKey ? 'Đã lưu' : 'CHƯA CÓ'} (Chế độ: ${gasInfo.geminiModel || 'auto'})\n`;
               const vInfo = gasInfo.verifyInfo;
               if (vInfo) {
                 msg += `• Kiểm tra Bot Token thật trên Drive: ${vInfo.tgBotOk ? '✅ Hợp lệ (@' + (vInfo.tgBotUsername || 'bot') + ')' : '❌ LỖI — ' + (vInfo.tgBotError || 'Token không hợp lệ (hãy dán Token mới rồi bấm Lưu)')}\n`;
-                msg += `• Kiểm tra Gemini AI thật trên Drive: ${vInfo.geminiOk ? '✅ Hoạt động tốt (' + (vInfo.workingGeminiModel || gasInfo.geminiModel) + ')' : '❌ LỖI — ' + (vInfo.geminiError || 'Kiểm tra API Key / hạn mức')}\n`;
+                msg += `• Kiểm tra Gemini AI thật trên Drive: ${vInfo.geminiOk ? '✅ Hoạt động tốt (' + (vInfo.workingGeminiModel || '') + ')' : '❌ LỖI — ' + (vInfo.geminiError || 'Kiểm tra API Key / hạn mức')}\n`;
+                if (vInfo.fastModels && vInfo.fastModels.length) {
+                  msg += `  ↳ Model Nhanh tự tìm thấy: ${vInfo.fastModels.join(', ')}\n`;
+                }
+                if (vInfo.proModels && vInfo.proModels.length) {
+                  msg += `  ↳ Model Chuyên sâu tự tìm thấy: ${vInfo.proModels.join(', ')}\n`;
+                }
                 if (vInfo.geminiOk && vInfo.geminiError) {
                   msg += `  ↳ Ghi chú Gemini: ${vInfo.geminiError}\n`;
                 }
@@ -586,14 +591,14 @@ export async function checkTelegramWebhookStatus() {
               const log = gasInfo.lastWebhookLog;
               if (log) {
                 msg += `\n• Nhật ký Webhook gần nhất (${log.at || ''}):\n`;
-                msg += `  - Bước: ${log.stage || '?'}${log.updateId ? ' | updateId: ' + log.updateId : ''}${log.usedModel ? ' | Model: ' + log.usedModel : ''}\n`;
+                msg += `  - Bước: ${log.stage || '?'}${log.updateId ? ' | updateId: ' + log.updateId : ''}${log.tierUsed ? ' | Luồng: ' + (log.tierUsed === 'pro' ? 'Chuyên sâu' : 'Nhanh') : ''}${log.usedModel ? ' | Model: ' + log.usedModel : ''}\n`;
                 if (log.tokenPrefix) msg += `  - Token đang dùng: ${log.tokenPrefix}...\n`;
                 if (log.chatId || log.myChatId) msg += `  - Chat ID nhận/cấu hình: ${log.chatId || '?'} / ${log.myChatId || '?'}\n`;
                 if (log.textPreview) msg += `  - Tin nhắn gần nhất: "${log.textPreview}"\n`;
                 if (log.geminiError) msg += `  - Lỗi Gemini: ${log.geminiError}\n`;
                 if (log.error) msg += `  - Lỗi Webhook: ${log.error}\n`;
               } else {
-                msg += `\n• Nhật ký Webhook gần nhất: Chưa có lượt tin nhắn nào từ Telegram gọi tới Apps Script sau khi cập nhật v4.4.\n`;
+                msg += `\n• Nhật ký Webhook gần nhất: Chưa có lượt tin nhắn nào từ Telegram gọi tới Apps Script sau khi cập nhật v4.5.\n`;
               }
             }
           }
@@ -602,11 +607,11 @@ export async function checkTelegramWebhookStatus() {
           const hasVerifyError = !!(gasInfo && gasInfo.verifyInfo && (!gasInfo.verifyInfo.tgBotOk || !gasInfo.verifyInfo.geminiOk));
           if (info.last_error_message) {
             msg += `\nCẢNH BÁO LỖI WEBHOOK GẦN NHẤT:\n${info.last_error_message}\n(Thời điểm: ${new Date(info.last_error_date * 1000).toLocaleString('vi-VN')})\n`;
-          } else if (info.url && (!gasInfo || parseFloat(gasInfo.version || '0') >= 4.4) && !hasLogError && !hasVerifyError) {
+          } else if (info.url && (!gasInfo || parseFloat(gasInfo.version || '0') >= 4.5) && !hasLogError && !hasVerifyError) {
             msg += `\nTrạng thái: KẾT NỐI 2 CHIỀU & GEMINI AI HOÀN TOÀN TỐT!`;
           }
 
-          const hasWarn = !info.url || !!info.last_error_message || hasLogError || hasVerifyError || (gasInfo && parseFloat(gasInfo.version || '0') < 4.4);
+          const hasWarn = !info.url || !!info.last_error_message || hasLogError || hasVerifyError || (gasInfo && parseFloat(gasInfo.version || '0') < 4.5);
           openAlertDialog({
             title: 'Chẩn Đoán Kết Nối Telegram & Apps Script',
             message: msg,
@@ -914,8 +919,8 @@ export async function handleSaveTelegramSettings(e) {
       }
       const reminderMsg = document.getElementById('tg_setting_reminder_msg') ? document.getElementById('tg_setting_reminder_msg').value.trim() : 'Sếp ơi, ngày mai em làm báo cáo tháng, Sếp xem có gì cần bổ sung không ạ!';
       const geminiApiKey = document.getElementById('tg_gemini_api_key') ? document.getElementById('tg_gemini_api_key').value.trim() : (state.telegramSettings?.geminiApiKey || '');
-      let geminiModel = document.getElementById('tg_gemini_model') ? document.getElementById('tg_gemini_model').value : (state.telegramSettings?.geminiModel || 'gemini-2.5-flash');
-      if (!geminiModel || geminiModel === 'gemini-3.8-flash') geminiModel = 'gemini-2.5-flash';
+      let geminiModel = document.getElementById('tg_gemini_model') ? document.getElementById('tg_gemini_model').value : (state.telegramSettings?.geminiModel || 'auto');
+      if (!['auto', 'fast', 'pro'].includes(geminiModel)) geminiModel = 'auto';
 
       state.telegramSettings = {
         botToken: botToken,
@@ -941,7 +946,7 @@ export async function handleSaveTelegramSettings(e) {
           testJson = await testResp.json().catch(() => null);
           if (testJson && testJson.version) {
             gasCurVer = String(testJson.version);
-            if (parseFloat(gasCurVer) < 4.4) gasVersionWarning = true;
+            if (parseFloat(gasCurVer) < 4.5) gasVersionWarning = true;
           }
         } catch (err) {}
 
@@ -957,21 +962,23 @@ export async function handleSaveTelegramSettings(e) {
       if (gasVersionWarning) {
         openAlertDialog({
           title: 'Đã Lưu Token Mới & Webhook (Cần Cập Nhật Apps Script)',
-          message: `• Đã lưu Bot Token mới, Gemini Key và tự động gắn lại Webhook lên Telegram: ${webhookSynced ? 'Thành công' : 'Cần bấm Kích hoạt Webhook'}.\n\n⚠️ NHƯNG Google Apps Script trên Drive của Sếp vẫn đang chạy bản cũ (v${gasCurVer})!\n\n👉 Sếp copy lại toàn bộ tệp Code.gs (v4.4) dán vào Apps Script → bấm Deploy → Manage deployments → Edit (biểu tượng cây bút) → chọn New version → Deploy nhé!`,
+          message: `• Đã lưu Bot Token mới, Gemini Key và tự động gắn lại Webhook lên Telegram: ${webhookSynced ? 'Thành công' : 'Cần bấm Kích hoạt Webhook'}.\n\n⚠️ NHƯNG Google Apps Script trên Drive của Sếp vẫn đang chạy bản cũ (v${gasCurVer})!\n\n👉 Sếp copy lại toàn bộ tệp Code.gs (v4.5) dán vào Apps Script → bấm Deploy → Manage deployments → Edit (biểu tượng cây bút) → chọn New version → Deploy nhé!`,
           variant: 'warning'
         });
       } else if (testJson && testJson.verifyInfo && (!testJson.verifyInfo.tgBotOk || !testJson.verifyInfo.geminiOk)) {
         const vInfo = testJson.verifyInfo;
         openAlertDialog({
           title: 'Đã Lưu Nhưng Cần Kiểm Tra Token / Gemini Key',
-          message: `• Webhook Telegram: ${webhookSynced ? 'Đã gắn thành công' : 'Chưa gắn được'}\n• Bot Token trên Drive: ${vInfo.tgBotOk ? '✅ Hợp lệ (@' + (vInfo.tgBotUsername || 'bot') + ')' : '❌ ' + (vInfo.tgBotError || 'Không hợp lệ')}\n• Gemini AI trên Drive: ${vInfo.geminiOk ? '✅ Hoạt động tốt (' + (vInfo.workingGeminiModel || geminiModel) + ')' : '❌ ' + (vInfo.geminiError || 'Lỗi kết nối Gemini')}`,
+          message: `• Webhook Telegram: ${webhookSynced ? 'Đã gắn thành công' : 'Chưa gắn được'}\n• Bot Token trên Drive: ${vInfo.tgBotOk ? '✅ Hợp lệ (@' + (vInfo.tgBotUsername || 'bot') + ')' : '❌ ' + (vInfo.tgBotError || 'Không hợp lệ')}\n• Gemini AI trên Drive: ${vInfo.geminiOk ? '✅ Hoạt động tốt (' + (vInfo.workingGeminiModel || '') + ')' : '❌ ' + (vInfo.geminiError || 'Lỗi kết nối Gemini')}`,
           variant: 'warning'
         });
       } else {
+        const vInfoOk = testJson?.verifyInfo;
+        const modelsNote = vInfoOk?.workingGeminiModel ? ` (Tự nhận diện: ${vInfoOk.workingGeminiModel})` : '';
         showToast(
           'Đã lưu & kết nối Webhook',
           webhookSynced
-            ? 'Bot Token, Gemini AI và Webhook 2 chiều đã được đồng bộ & kiểm tra thành công!'
+            ? `Bot Token, Gemini AI tự động${modelsNote} và Webhook 2 chiều đã sẵn sàng!`
             : 'Đã lưu Bot Token, Chat ID và cấu hình Trợ lý AI.'
         );
       }

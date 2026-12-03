@@ -14,7 +14,7 @@ const DB_CELL           = 'A1';
 const DB_META_CELL      = 'B1';
 const CHUNK_SIZE        = 45000;
 const MAX_BACKUPS       = 3;
-const CURRENT_VERSION   = '4.4';
+const CURRENT_VERSION   = '4.5';
 
 /**
  * ==============================================================================
@@ -64,15 +64,14 @@ function doGet(e) {
         try { dataTest = getAppData(); } catch (eTest) {}
         var curBotTok = (propsTest.getProperty('BOT_TOKEN') || (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.botToken) || '').replace(/\s+/g, '');
         var curGemKey = (propsTest.getProperty('GEMINI_API_KEY') || (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.geminiApiKey) || '').trim();
-        var rawModel = (propsTest.getProperty('GEMINI_MODEL') || (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.geminiModel) || 'gemini-2.5-flash').trim();
-        if (rawModel === 'gemini-3.8-flash') rawModel = 'gemini-2.5-flash';
+        var rawModel = normalizeGeminiModeSetting(propsTest.getProperty('GEMINI_MODEL') || (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.geminiModel) || 'auto');
         var lastLogRaw = propsTest.getProperty('LAST_WEBHOOK_LOG') || '';
         var lastLog = null;
         try { if (lastLogRaw) lastLog = JSON.parse(lastLogRaw); } catch (le) {}
 
         var verifyInfo = null;
         if (e.parameter.verify === '1') {
-          verifyInfo = { tgBotOk: false, tgBotUsername: '', tgBotError: '', geminiOk: false, geminiError: '', workingGeminiModel: propsTest.getProperty('WORKING_GEMINI_MODEL') || '' };
+          verifyInfo = { tgBotOk: false, tgBotUsername: '', tgBotError: '', geminiOk: false, geminiError: '', workingGeminiModel: '', fastModels: [], proModels: [] };
           if (curBotTok) {
             try {
               var meResp = UrlFetchApp.fetch('https://api.telegram.org/bot' + encodeURIComponent(curBotTok) + '/getMe', { muteHttpExceptions: true });
@@ -92,41 +91,31 @@ function doGet(e) {
 
           if (curGemKey) {
             try {
-              var gmUrl = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(rawModel) + ':generateContent?key=' + encodeURIComponent(curGemKey);
-              var gmResp = UrlFetchApp.fetch(gmUrl, {
-                method: 'post',
-                contentType: 'application/json',
-                payload: JSON.stringify({ contents: [{ parts: [{ text: 'OK' }] }] }),
-                muteHttpExceptions: true
-              });
-              if (gmResp.getResponseCode() === 200) {
-                verifyInfo.geminiOk = true;
-                verifyInfo.workingGeminiModel = rawModel;
+              var disc = discoverGeminiModels(curGemKey, true);
+              verifyInfo.fastModels = (disc.fast || []).slice(0, 3);
+              verifyInfo.proModels = (disc.pro || []).slice(0, 3);
+              var testCandidates = [].concat(disc.fast || [], disc.pro || []);
+              if (testCandidates.length === 0) {
+                verifyInfo.geminiError = disc.error || 'Không tìm thấy model Gemini nào khả dụng cho API Key này.';
               } else {
-                var errTxt = gmResp.getContentText() || '';
-                var errMsg = 'HTTP ' + gmResp.getResponseCode();
-                try {
-                  var ej = JSON.parse(errTxt);
-                  if (ej && ej.error && ej.error.message) errMsg += ': ' + ej.error.message;
-                } catch (pe) {}
-                // Nếu model ưu tiên lỗi 404/429, thử nhanh gemini-2.5-flash để xem Key có dùng được không
-                if (rawModel !== 'gemini-2.5-flash' && (gmResp.getResponseCode() === 404 || gmResp.getResponseCode() === 429 || gmResp.getResponseCode() === 503)) {
-                  var fbResp = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(curGemKey), {
+                var lastVErr = '';
+                for (var ti = 0; ti < Math.min(3, testCandidates.length); ti++) {
+                  var probeM = testCandidates[ti];
+                  var gmUrl = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(probeM) + ':generateContent?key=' + encodeURIComponent(curGemKey);
+                  var gmResp = UrlFetchApp.fetch(gmUrl, {
                     method: 'post',
                     contentType: 'application/json',
                     payload: JSON.stringify({ contents: [{ parts: [{ text: 'OK' }] }] }),
                     muteHttpExceptions: true
                   });
-                  if (fbResp.getResponseCode() === 200) {
+                  if (gmResp.getResponseCode() === 200) {
                     verifyInfo.geminiOk = true;
-                    verifyInfo.workingGeminiModel = 'gemini-2.5-flash';
-                    verifyInfo.geminiError = 'Model chính (' + rawModel + ') báo ' + errMsg + ', đã tự dự phòng sang gemini-2.5-flash.';
-                  } else {
-                    verifyInfo.geminiError = errMsg;
+                    verifyInfo.workingGeminiModel = probeM;
+                    break;
                   }
-                } else {
-                  verifyInfo.geminiError = errMsg;
+                  lastVErr = probeM + ' -> ' + extractGeminiErrorMessage(gmResp);
                 }
+                if (!verifyInfo.geminiOk) verifyInfo.geminiError = lastVErr || 'Lỗi kết nối Gemini';
               }
             } catch (gmErr) {
               verifyInfo.geminiError = gmErr.toString();
@@ -172,15 +161,17 @@ function doGet(e) {
         var token = (e.parameter.botToken || '').replace(/\s+/g, '');
         var chat = (e.parameter.chatId || '').replace(/\s+/g, '');
         var geminiKey = (e.parameter.geminiKey || '').trim();
-        var geminiModel = (e.parameter.geminiModel || '').trim();
-        if (geminiModel === 'gemini-3.8-flash') geminiModel = 'gemini-2.5-flash';
+        var geminiModel = normalizeGeminiModeSetting(e.parameter.geminiModel || 'auto');
         var spSave = PropertiesService.getScriptProperties();
         if (token) spSave.setProperty('BOT_TOKEN', token);
         if (chat) spSave.setProperty('CHAT_ID', chat);
         if (geminiKey) spSave.setProperty('GEMINI_API_KEY', geminiKey);
-        if (geminiModel) spSave.setProperty('GEMINI_MODEL', geminiModel);
+        spSave.setProperty('GEMINI_MODEL', geminiModel);
         if (geminiKey || geminiModel) {
-          try { spSave.deleteProperty('WORKING_GEMINI_MODEL'); } catch (eDel) {}
+          try {
+            spSave.deleteProperty('WORKING_GEMINI_MODEL');
+            spSave.deleteProperty('DISCOVERED_GEMINI_MODELS_V1');
+          } catch (eDel) {}
         }
         try {
           var appD = getAppData();
@@ -1581,6 +1572,114 @@ function buildDraftDocumentWordBlob(docTitle, docBodyHtml, recipient) {
 }
 
 /**
+ * Tự động dò danh sách model Gemini hoạt động trên API Key và phân loại Nhanh (Flash) vs Chuyên sâu (Pro)
+ */
+function normalizeGeminiModeSetting(modeStr) {
+  var m = String(modeStr || 'auto').trim();
+  if (!m || m === 'gemini-3.8-flash' || m === 'gemini-2.5-flash' || m === 'gemini-2.5-pro' || m === 'gemini-3.1-pro-preview' || m === 'gemini-2.0-flash') {
+    return 'auto';
+  }
+  return m;
+}
+
+function extractGeminiErrorMessage(att) {
+  var code = att.getResponseCode();
+  var txt = att.getContentText() || '';
+  var msg = 'HTTP ' + code;
+  try {
+    var ej = JSON.parse(txt);
+    if (ej && ej.error && ej.error.message) msg += ': ' + ej.error.message;
+  } catch (pe) {}
+  return msg;
+}
+
+function scoreGeminiModelId(id) {
+  var lower = String(id || '').toLowerCase();
+  var ver = 2.5;
+  var vm = lower.match(/gemini-(\d+)(?:\.(\d+))?/);
+  if (vm) {
+    ver = parseFloat(vm[1] + '.' + (vm[2] || '0'));
+  } else if (lower.indexOf('-latest') !== -1) {
+    ver = 2.95;
+  }
+  if (lower.indexOf('-lite') !== -1) ver -= 0.02;
+  if (lower.indexOf('preview') !== -1 || lower.indexOf('-exp') !== -1) ver -= 0.01;
+  return ver;
+}
+
+function discoverGeminiModels(geminiKey, forceRefresh) {
+  var sp = PropertiesService.getScriptProperties();
+  var keyPrefix = String(geminiKey || '').substring(0, 10);
+  if (!forceRefresh) {
+    try {
+      var rawCache = sp.getProperty('DISCOVERED_GEMINI_MODELS_V1');
+      if (rawCache) {
+        var cached = JSON.parse(rawCache);
+        if (cached && cached.keyPrefix === keyPrefix && cached.at && (Date.now() - cached.at < 6 * 3600 * 1000) && ((cached.fast && cached.fast.length) || (cached.pro && cached.pro.length))) {
+          return cached;
+        }
+      }
+    } catch (eC) {}
+  }
+
+  var res = { keyPrefix: keyPrefix, at: Date.now(), fast: [], pro: [], error: '' };
+  try {
+    var listResp = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(geminiKey), { muteHttpExceptions: true });
+    if (listResp.getResponseCode() !== 200) {
+      res.error = 'ListModels -> ' + extractGeminiErrorMessage(listResp);
+      return res;
+    }
+    var listJson = JSON.parse(listResp.getContentText() || '{}');
+    var rawModels = listJson.models || [];
+    var fastList = [];
+    var proList = [];
+    for (var i = 0; i < rawModels.length; i++) {
+      var m = rawModels[i];
+      var methods = m.supportedGenerationMethods || [];
+      if (methods.indexOf('generateContent') === -1) continue;
+      var id = String(m.name || '').replace(/^models\//, '');
+      var lower = id.toLowerCase();
+      if (lower.indexOf('gemini-') !== 0) continue;
+      if (/(tts|image|embedding|gemma|learnlm|robotics|veo|imagen|aqa|audio|live|computer-use|customtools)/i.test(lower)) continue;
+      if (lower.indexOf('pro') !== -1) proList.push(id);
+      else fastList.push(id);
+    }
+    var sortByScore = function(a, b) { return scoreGeminiModelId(b) - scoreGeminiModelId(a); };
+    fastList.sort(sortByScore);
+    proList.sort(sortByScore);
+    res.fast = fastList;
+    res.pro = proList;
+    try { sp.setProperty('DISCOVERED_GEMINI_MODELS_V1', JSON.stringify(res)); } catch (eS) {}
+  } catch (err) {
+    res.error = 'ListModels exception: ' + err.toString();
+  }
+  return res;
+}
+
+function selectTierForPrompt(userText, hasMedia) {
+  if (hasMedia) return 'pro';
+  var txt = String(userText || '').trim();
+  if (txt.length > 100) return 'pro';
+  if (/(soạn|tờ trình|kế hoạch|điều lệ|công văn|nghị quyết|phân tích|đánh giá|chuyên sâu|đề xuất|chiến lược|tham mưu|so sánh|nhận xét|xu hướng|tổng hợp|rà soát|vì sao|tại sao|chi tiết|kiểm tra kỹ|dự báo)/i.test(txt)) {
+    return 'pro';
+  }
+  return 'fast';
+}
+
+function pickOrderedGeminiModels(geminiKey, modeSetting, userText, hasMedia, forceRefresh) {
+  var mode = normalizeGeminiModeSetting(modeSetting);
+  var disc = discoverGeminiModels(geminiKey, forceRefresh);
+  var fast = disc.fast || [];
+  var pro = disc.pro || [];
+  var tier = (mode === 'pro') ? 'pro' : ((mode === 'fast') ? 'fast' : selectTierForPrompt(userText, hasMedia));
+  var ordered = (tier === 'pro' && pro.length > 0) ? pro.concat(fast) : fast.concat(pro);
+  if (ordered.length === 0) {
+    ordered = ['gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-pro-latest'];
+  }
+  return { tier: tier, candidates: ordered, fast: fast, pro: pro, discoverError: disc.error || '' };
+}
+
+/**
  * Tích hợp Gemini AI Thư ký riêng Toàn Diện (Text + Ảnh công văn + Voice Audio + PDF)
  * Quản lý Giải đấu, CLB, Lịch tập, CSVC, Kinh phí, Rà soát, Soạn văn bản, Hỏi đáp
  */
@@ -1643,102 +1742,72 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, me
     }
 
     var spGem = PropertiesService.getScriptProperties();
-    var preferredModel = ((data.telegramSettings && data.telegramSettings.geminiModel) || spGem.getProperty('GEMINI_MODEL') || 'gemini-2.5-flash').trim();
-    if (!preferredModel || preferredModel === 'gemini-3.8-flash') preferredModel = 'gemini-2.5-flash';
-    var cachedModel = (spGem.getProperty('WORKING_GEMINI_MODEL') || '').trim();
-    if (cachedModel === 'gemini-3.8-flash') cachedModel = '';
+    var preferredMode = normalizeGeminiModeSetting((data.telegramSettings && data.telegramSettings.geminiModel) || spGem.getProperty('GEMINI_MODEL') || 'auto');
+    var plan = pickOrderedGeminiModels(geminiKey, preferredMode, userText, !!mediaData, false);
+    if (debugLog) debugLog.tierUsed = plan.tier;
 
-    var modelCandidates = [preferredModel, cachedModel, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest', 'gemini-2.5-pro', 'gemini-3.1-pro-preview', 'gemini-pro-latest'];
     var tried = {};
     var resp = null;
     var usedModel = '';
-    var lastErrMsg = '';
+    var lastErrMsg = plan.discoverError || '';
     var startMs = Date.now();
+    var didForceRefresh = false;
 
-    var extractGeminiErr = function(att) {
-      var code = att.getResponseCode();
-      var txt = att.getContentText() || '';
-      var msg = 'HTTP ' + code;
-      try {
-        var ej = JSON.parse(txt);
-        if (ej && ej.error && ej.error.message) msg += ': ' + ej.error.message;
-      } catch (pe) {}
-      return msg;
-    };
-
-    for (var mi = 0; mi < modelCandidates.length; mi++) {
-      if (Date.now() - startMs > 20000) {
-        if (!lastErrMsg) lastErrMsg = 'Timeout quá 20s';
-        break;
-      }
-      var mName = modelCandidates[mi];
-      if (!mName || tried[mName]) continue;
-      tried[mName] = true;
-      var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(mName) + ':generateContent?key=' + encodeURIComponent(geminiKey);
-      var attempt = UrlFetchApp.fetch(url, {
+    var runGenerate = function(modelId, useJsonMode) {
+      var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelId) + ':generateContent?key=' + encodeURIComponent(geminiKey);
+      var genCfg = { temperature: 0.1 };
+      if (useJsonMode) genCfg.responseMimeType = 'application/json';
+      return UrlFetchApp.fetch(url, {
         method: 'post',
         contentType: 'application/json',
         payload: JSON.stringify({
           contents: [{ parts: parts }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
+          generationConfig: genCfg
         }),
         muteHttpExceptions: true
       });
+    };
+
+    var queue = plan.candidates.slice(0, 6);
+    for (var mi = 0; mi < queue.length; mi++) {
+      if (Date.now() - startMs > 20000) {
+        if (!lastErrMsg) lastErrMsg = 'Timeout quá 20s';
+        break;
+      }
+      var mName = queue[mi];
+      if (!mName || tried[mName]) continue;
+      tried[mName] = true;
+
+      var attempt = runGenerate(mName, true);
+      if (attempt.getResponseCode() === 400) {
+        var b400 = attempt.getContentText() || '';
+        if (b400.indexOf('responseMimeType') !== -1 || b400.indexOf('JSON') !== -1) {
+          attempt = runGenerate(mName, false);
+        }
+      }
+
       if (attempt.getResponseCode() === 200) {
         resp = attempt;
         usedModel = mName;
         break;
       }
-      lastErrMsg = mName + ' -> ' + extractGeminiErr(attempt);
-      // Nếu lỗi 400/401/403 (Key sai hoặc không hợp lệ) thì dừng sớm khỏi thử tiếp
-      if (attempt.getResponseCode() === 401 || attempt.getResponseCode() === 403 || (attempt.getResponseCode() === 400 && lastErrMsg.indexOf('API key') !== -1)) {
+
+      var code = attempt.getResponseCode();
+      lastErrMsg = mName + ' -> ' + extractGeminiErrorMessage(attempt);
+
+      // Nếu key sai / hết quyền thì dừng sớm ngay
+      if (code === 401 || code === 403 || (code === 400 && lastErrMsg.indexOf('API key') !== -1)) {
         break;
       }
-    }
 
-    // Nếu các model ứng viên lỗi 404/429 và vẫn còn thời gian, dò GET /v1beta/models lấy model chat thực sự hoạt động của Key
-    if (!resp && (Date.now() - startMs <= 18000)) {
-      try {
-        var listResp = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(geminiKey), { muteHttpExceptions: true });
-        if (listResp.getResponseCode() === 200) {
-          var listJson = JSON.parse(listResp.getContentText());
-          var avail = (listJson.models || []).filter(function(m) {
-            var nm = String(m.name || '').toLowerCase();
-            if (!m.supportedGenerationMethods || m.supportedGenerationMethods.indexOf('generateContent') === -1) return false;
-            if (nm.indexOf('gemini') === -1) return false;
-            if (/(tts|image|embedding|gemma|learnlm|robotics|veo|imagen|aqa|audio|live|computer-use)/i.test(nm)) return false;
-            return !tried[nm.replace(/^models\//, '')];
-          });
-          var wantPro = String(preferredModel).indexOf('pro') !== -1;
-          avail.sort(function(a, b) {
-            var aScore = (wantPro && a.name.indexOf('pro') !== -1) || (!wantPro && a.name.indexOf('flash') !== -1) ? 1 : 0;
-            var bScore = (wantPro && b.name.indexOf('pro') !== -1) || (!wantPro && b.name.indexOf('flash') !== -1) ? 1 : 0;
-            return bScore - aScore;
-          });
-          for (var ai = 0; ai < Math.min(2, avail.length); ai++) {
-            if (Date.now() - startMs > 22000) break;
-            var dynUrl = 'https://generativelanguage.googleapis.com/v1beta/' + avail[ai].name + ':generateContent?key=' + encodeURIComponent(geminiKey);
-            var dynAttempt = UrlFetchApp.fetch(dynUrl, {
-              method: 'post',
-              contentType: 'application/json',
-              payload: JSON.stringify({
-                contents: [{ parts: parts }],
-                generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
-              }),
-              muteHttpExceptions: true
-            });
-            if (dynAttempt.getResponseCode() === 200) {
-              resp = dynAttempt;
-              usedModel = String(avail[ai].name || '').replace(/^models\//, '');
-              break;
-            }
-            lastErrMsg = String(avail[ai].name || '') + ' -> ' + extractGeminiErr(dynAttempt);
-          }
-        } else {
-          lastErrMsg = 'ListModels -> ' + extractGeminiErr(listResp);
+      // Nếu model trong cache bị 404 (Google vừa ngừng model), làm mới danh sách /v1beta/models và chạy ngay danh sách mới
+      if (code === 404 && !didForceRefresh && (Date.now() - startMs <= 16000)) {
+        didForceRefresh = true;
+        var freshPlan = pickOrderedGeminiModels(geminiKey, preferredMode, userText, !!mediaData, true);
+        if (freshPlan.candidates && freshPlan.candidates.length) {
+          queue = freshPlan.candidates.slice(0, 6);
+          mi = -1;
         }
-      } catch (listErr) {
-        lastErrMsg = 'ListModels exception: ' + listErr.toString();
       }
     }
 
