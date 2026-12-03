@@ -565,21 +565,34 @@ export async function checkTelegramWebhookStatus() {
 
           if (gasInfo) {
             msg += `• Phiên bản Google Apps Script đang chạy: v${gasInfo.version || '?'}\n`;
-            if (gasInfo.version && parseFloat(gasInfo.version) < 4.2) {
-              msg += `\n⚠️ CẢNH BÁO QUAN TRỌNG:\nGoogle Apps Script trên Drive của Sếp vẫn đang chạy bản cũ (v${gasInfo.version}). Sếp cần copy toàn bộ mã trong tệp Code.gs mới nhất dán vào Apps Script và chọn Deploy → Manage deployments → New version!\n`;
+            if (gasInfo.version && parseFloat(gasInfo.version) < 4.3) {
+              msg += `\n⚠️ CẢNH BÁO QUAN TRỌNG:\nGoogle Apps Script trên Drive của Sếp vẫn đang chạy bản cũ (v${gasInfo.version}). Sếp cần copy toàn bộ mã trong tệp Code.gs (v4.3) dán vào Apps Script và chọn Deploy → Manage deployments → Edit → New version → Deploy!\n`;
             } else {
               msg += `• Bot Token trên Drive: ${gasInfo.hasBotToken ? 'Đã lưu (' + (gasInfo.botTokenPrefix || '') + '...)' : 'CHƯA CÓ'}\n`;
-              msg += `• Gemini Key trên Drive: ${gasInfo.hasGeminiKey ? 'Đã lưu' : 'CHƯA CÓ'}\n`;
+              msg += `• Gemini Key trên Drive: ${gasInfo.hasGeminiKey ? 'Đã lưu' : 'CHƯA CÓ'}${gasInfo.geminiModel ? ' (' + gasInfo.geminiModel + ')' : ''}\n`;
+              const log = gasInfo.lastWebhookLog;
+              if (log) {
+                msg += `\n• Nhật ký Webhook gần nhất (${log.at || ''}):\n`;
+                msg += `  - Bước: ${log.stage || '?'}${log.updateId ? ' | updateId: ' + log.updateId : ''}\n`;
+                if (log.tokenPrefix) msg += `  - Token đang dùng: ${log.tokenPrefix}...\n`;
+                if (log.chatId || log.myChatId) msg += `  - Chat ID nhận/cấu hình: ${log.chatId || '?'} / ${log.myChatId || '?'}\n`;
+                if (log.textPreview) msg += `  - Tin nhắn gần nhất: "${log.textPreview}"\n`;
+                if (log.geminiError) msg += `  - Lỗi Gemini: ${log.geminiError}\n`;
+                if (log.error) msg += `  - Lỗi Webhook: ${log.error}\n`;
+              } else {
+                msg += `\n• Nhật ký Webhook gần nhất: Chưa có lượt tin nhắn nào từ Telegram gọi tới Apps Script sau khi cập nhật v4.3.\n`;
+              }
             }
           }
 
+          const hasLogError = !!(gasInfo && gasInfo.lastWebhookLog && (gasInfo.lastWebhookLog.error || gasInfo.lastWebhookLog.geminiError));
           if (info.last_error_message) {
             msg += `\nCẢNH BÁO LỖI GẦN NHẤT:\n${info.last_error_message}\n(Thời điểm: ${new Date(info.last_error_date * 1000).toLocaleString('vi-VN')})\n`;
-          } else if (info.url && (!gasInfo || parseFloat(gasInfo.version || '0') >= 4.2)) {
+          } else if (info.url && (!gasInfo || parseFloat(gasInfo.version || '0') >= 4.3) && !hasLogError) {
             msg += `\nTrạng thái: KẾT NỐI 2 CHIỀU HOÀN TOÀN TỐT!`;
           }
 
-          const hasWarn = !info.url || !!info.last_error_message || (gasInfo && parseFloat(gasInfo.version || '0') < 4.2);
+          const hasWarn = !info.url || !!info.last_error_message || hasLogError || (gasInfo && parseFloat(gasInfo.version || '0') < 4.3);
           openAlertDialog({
             title: 'Chẩn Đoán Kết Nối Telegram & Apps Script',
             message: msg,
@@ -898,18 +911,21 @@ export async function handleSaveTelegramSettings(e) {
       };
       saveAll(true);
 
-      // Đồng bộ ngay lên Google Apps Script và TỰ ĐỘNG gắn lại Webhook cho Token mới (rất quan trọng khi vừa Revoke Token!)
+      // Đồng bộ ngay lên Google Apps Script + Google Sheet và TỰ ĐỘNG gắn lại Webhook cho Token mới (rất quan trọng khi vừa Revoke Token!)
       let webhookSynced = false;
       let gasVersionWarning = false;
       let gasCurVer = '';
       if (state.apiUrl) {
         try {
-          await fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=saveTelegramToken&botToken=' + encodeURIComponent(botToken) + '&chatId=' + encodeURIComponent(chatId) + (geminiApiKey ? '&geminiKey=' + encodeURIComponent(geminiApiKey) : '') + '&geminiModel=' + encodeURIComponent(geminiModel));
+          await Promise.all([
+            fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=saveTelegramToken&botToken=' + encodeURIComponent(botToken) + '&chatId=' + encodeURIComponent(chatId) + (geminiApiKey ? '&geminiKey=' + encodeURIComponent(geminiApiKey) : '') + '&geminiModel=' + encodeURIComponent(geminiModel)),
+            pushToGoogleSheet(false).catch(() => null)
+          ]);
           const testResp = await fetch(state.apiUrl + (state.apiUrl.includes('?') ? '&' : '?') + 'action=test');
           const testJson = await testResp.json().catch(() => null);
           if (testJson && testJson.version) {
             gasCurVer = String(testJson.version);
-            if (parseFloat(gasCurVer) < 4.2) gasVersionWarning = true;
+            if (parseFloat(gasCurVer) < 4.3) gasVersionWarning = true;
           }
         } catch (err) {}
 
@@ -925,7 +941,7 @@ export async function handleSaveTelegramSettings(e) {
       if (gasVersionWarning) {
         openAlertDialog({
           title: 'Đã Lưu Token Mới & Webhook (Cần Cập Nhật Apps Script)',
-          message: `• Đã lưu Bot Token mới, Gemini Key và tự động gắn lại Webhook lên Telegram: ${webhookSynced ? 'Thành công' : 'Cần bấm Kích hoạt Webhook'}.\n\n⚠️ NHƯNG Google Apps Script trên Drive của Sếp vẫn đang chạy bản cũ (v${gasCurVer}) nên Bot chưa hiểu các lệnh AI mới hoặc vẫn dùng token cũ!\n\n👉 Sếp copy lại toàn bộ tệp Code.gs (v4.2) dán vào Apps Script → bấm Deploy → Manage deployments → Edit (biểu tượng cây bút) → chọn New version → Deploy nhé!`,
+          message: `• Đã lưu Bot Token mới, Gemini Key và tự động gắn lại Webhook lên Telegram: ${webhookSynced ? 'Thành công' : 'Cần bấm Kích hoạt Webhook'}.\n\n⚠️ NHƯNG Google Apps Script trên Drive của Sếp vẫn đang chạy bản cũ (v${gasCurVer}) nên Bot chưa hiểu các lệnh AI mới hoặc vẫn dùng token cũ!\n\n👉 Sếp copy lại toàn bộ tệp Code.gs (v4.3) dán vào Apps Script → bấm Deploy → Manage deployments → Edit (biểu tượng cây bút) → chọn New version → Deploy nhé!`,
           variant: 'warning'
         });
       } else {

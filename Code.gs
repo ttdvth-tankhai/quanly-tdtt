@@ -14,7 +14,7 @@ const DB_CELL           = 'A1';
 const DB_META_CELL      = 'B1';
 const CHUNK_SIZE        = 45000;
 const MAX_BACKUPS       = 3;
-const CURRENT_VERSION   = '4.2';
+const CURRENT_VERSION   = '4.3';
 
 /**
  * ==============================================================================
@@ -62,8 +62,11 @@ function doGet(e) {
         var propsTest = PropertiesService.getScriptProperties();
         var dataTest = null;
         try { dataTest = getAppData(); } catch (eTest) {}
-        var curBotTok = (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.botToken) || propsTest.getProperty('BOT_TOKEN') || '';
-        var curGemKey = (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.geminiApiKey) || propsTest.getProperty('GEMINI_API_KEY') || '';
+        var curBotTok = propsTest.getProperty('BOT_TOKEN') || (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.botToken) || '';
+        var curGemKey = propsTest.getProperty('GEMINI_API_KEY') || (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.geminiApiKey) || '';
+        var lastLogRaw = propsTest.getProperty('LAST_WEBHOOK_LOG') || '';
+        var lastLog = null;
+        try { if (lastLogRaw) lastLog = JSON.parse(lastLogRaw); } catch (le) {}
         result = {
           success: true,
           message: 'Kết nối Google Apps Script API Phường Tân Khai thành công!',
@@ -72,7 +75,8 @@ function doGet(e) {
           hasBotToken: !!curBotTok,
           botTokenPrefix: curBotTok ? curBotTok.substring(0, 6) : '',
           hasGeminiKey: !!curGemKey,
-          geminiModel: (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.geminiModel) || propsTest.getProperty('GEMINI_MODEL') || 'auto',
+          geminiModel: propsTest.getProperty('GEMINI_MODEL') || (dataTest && dataTest.telegramSettings && dataTest.telegramSettings.geminiModel) || 'auto',
+          lastWebhookLog: lastLog,
           timestamp: new Date().toISOString()
         };
       } else if (action === 'sendTelegram') {
@@ -95,24 +99,40 @@ function doGet(e) {
           timestamp: new Date().toISOString()
         };
       } else if (action === 'saveTelegramToken') {
-        var token = e.parameter.botToken;
-        var chat = e.parameter.chatId;
-        var geminiKey = e.parameter.geminiKey;
-        var geminiModel = e.parameter.geminiModel;
-        if (token) PropertiesService.getScriptProperties().setProperty('BOT_TOKEN', token);
-        if (chat) PropertiesService.getScriptProperties().setProperty('CHAT_ID', chat);
-        if (geminiKey) PropertiesService.getScriptProperties().setProperty('GEMINI_API_KEY', geminiKey);
-        if (geminiModel) PropertiesService.getScriptProperties().setProperty('GEMINI_MODEL', geminiModel);
+        var token = (e.parameter.botToken || '').replace(/\s+/g, '');
+        var chat = (e.parameter.chatId || '').replace(/\s+/g, '');
+        var geminiKey = (e.parameter.geminiKey || '').trim();
+        var geminiModel = (e.parameter.geminiModel || '').trim();
+        var spSave = PropertiesService.getScriptProperties();
+        if (token) spSave.setProperty('BOT_TOKEN', token);
+        if (chat) spSave.setProperty('CHAT_ID', chat);
+        if (geminiKey) spSave.setProperty('GEMINI_API_KEY', geminiKey);
+        if (geminiModel) spSave.setProperty('GEMINI_MODEL', geminiModel);
+        try {
+          var appD = getAppData();
+          if (appD) {
+            if (!appD.telegramSettings) appD.telegramSettings = {};
+            if (token) appD.telegramSettings.botToken = token;
+            if (chat) appD.telegramSettings.chatId = chat;
+            if (geminiKey) appD.telegramSettings.geminiApiKey = geminiKey;
+            if (geminiModel) appD.telegramSettings.geminiModel = geminiModel;
+            saveAppData(appD);
+          }
+        } catch (syncSheetErr) {}
         result = {
           success: true,
-          message: 'Đã lưu cấu hình Bot Token vào Google Apps Script thành công!',
+          version: CURRENT_VERSION,
+          message: 'Đã lưu cấu hình Bot Token & Gemini vào Google Apps Script và Sheet thành công!',
           timestamp: new Date().toISOString()
         };
       } else if (action === 'setTelegramWebhook') {
         var webAppUrl = e.parameter.webAppUrl || ScriptApp.getService().getUrl();
-        var token = e.parameter.botToken || PropertiesService.getScriptProperties().getProperty('BOT_TOKEN') || '9210349656:AAHjejkU7x5MWi71IBoHpQlhKAG59Z3BJA';
+        var spWh = PropertiesService.getScriptProperties();
+        var dWh = null;
+        try { dWh = getAppData(); } catch (eWh) {}
+        var token = (e.parameter.botToken || '').replace(/\s+/g, '') || spWh.getProperty('BOT_TOKEN') || (dWh && dWh.telegramSettings && dWh.telegramSettings.botToken) || '';
         if (e.parameter.botToken) {
-          PropertiesService.getScriptProperties().setProperty('BOT_TOKEN', e.parameter.botToken);
+          spWh.setProperty('BOT_TOKEN', token);
         }
         var webhookRes = registerTelegramWebhook(token, webAppUrl);
         result = {
@@ -513,7 +533,8 @@ function sendTelegramMessage(botToken, chatId, text) {
   if (!botToken || !chatId || !text) {
     throw new Error('Thiếu Bot Token, Chat ID hoặc Nội dung tin nhắn');
   }
-  var url = 'https://api.telegram.org/bot' + encodeURIComponent(botToken) + '/sendMessage';
+  var cleanToken = String(botToken).replace(/\s+/g, '');
+  var url = 'https://api.telegram.org/bot' + encodeURIComponent(cleanToken) + '/sendMessage';
   var payload = {
     chat_id: chatId,
     text: text,
@@ -528,6 +549,23 @@ function sendTelegramMessage(botToken, chatId, text) {
   var response = UrlFetchApp.fetch(url, options);
   var resCode = response.getResponseCode();
   var resText = response.getContentText();
+  if (resCode === 401) {
+    // Tự động thử token dự phòng từ ScriptProperties hoặc Google Sheet nếu một bên vẫn lưu token cũ
+    var spFallback = PropertiesService.getScriptProperties().getProperty('BOT_TOKEN');
+    var sheetToken = null;
+    try {
+      var dd = getAppData();
+      if (dd && dd.telegramSettings && dd.telegramSettings.botToken) sheetToken = String(dd.telegramSettings.botToken).replace(/\s+/g, '');
+    } catch (eFb) {}
+    var altToken = (spFallback && spFallback !== cleanToken) ? spFallback : ((sheetToken && sheetToken !== cleanToken) ? sheetToken : null);
+    if (altToken) {
+      var altResp = UrlFetchApp.fetch('https://api.telegram.org/bot' + encodeURIComponent(altToken) + '/sendMessage', options);
+      if (altResp.getResponseCode() === 200) {
+        try { PropertiesService.getScriptProperties().setProperty('BOT_TOKEN', altToken); } catch (eSp) {}
+        return JSON.parse(altResp.getContentText());
+      }
+    }
+  }
   if (resCode !== 200) {
     throw new Error('Lỗi gửi Telegram (HTTP ' + resCode + '): ' + resText);
   }
@@ -774,10 +812,18 @@ function downloadTelegramFileAsBase64(botToken, fileId) {
   }
 }
 
+function saveWebhookDebugLog(info) {
+  try {
+    info.at = new Date().toISOString();
+    PropertiesService.getScriptProperties().setProperty('LAST_WEBHOOK_LOG', JSON.stringify(info));
+  } catch (e) {}
+}
+
 /**
  * Xử lý sự kiện tin nhắn người dùng gửi tới Bot qua Webhook
  */
 function handleTelegramWebhook(update) {
+  var debugLog = { updateId: update && update.update_id, stage: 'start' };
   try {
     if (!update || !update.message) {
       return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
@@ -791,6 +837,8 @@ function handleTelegramWebhook(update) {
     var msgObj = update.message;
     // Bỏ qua tin nhắn tồn đọng quá 5 phút bị Telegram tự gửi lại
     if (msgObj.date && (Math.floor(Date.now() / 1000) - msgObj.date > 300)) {
+      debugLog.stage = 'skipped_stale_msg';
+      saveWebhookDebugLog(debugLog);
       return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
@@ -800,9 +848,17 @@ function handleTelegramWebhook(update) {
 
     var scriptProps = PropertiesService.getScriptProperties();
     var data = getAppData() || {};
-    var token = (data.telegramSettings && data.telegramSettings.botToken) || scriptProps.getProperty('BOT_TOKEN') || '';
-    var myChatId = (data.telegramSettings && data.telegramSettings.chatId && String(data.telegramSettings.chatId)) || scriptProps.getProperty('CHAT_ID') || '6403485662';
-    if (!token) return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+    var token = scriptProps.getProperty('BOT_TOKEN') || (data.telegramSettings && data.telegramSettings.botToken) || '';
+    var myChatId = scriptProps.getProperty('CHAT_ID') || (data.telegramSettings && data.telegramSettings.chatId && String(data.telegramSettings.chatId)) || '6403485662';
+    debugLog.chatId = chatId;
+    debugLog.myChatId = myChatId;
+    debugLog.tokenPrefix = token ? String(token).substring(0, 6) : '';
+    debugLog.textPreview = rawText.substring(0, 60);
+    if (!token) {
+      debugLog.stage = 'no_bot_token';
+      saveWebhookDebugLog(debugLog);
+      return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+    }
 
     // 1. Kiểm tra quyền hạn bảo mật (Tuyệt đối không hiển thị tên thật)
     if (chatId !== myChatId) {
@@ -951,11 +1007,16 @@ function handleTelegramWebhook(update) {
 
     // 5. TRỢ LÝ AI GEMINI (Xử lý mọi câu tự nhiên: hỏi đáp thống kê, rà soát, thêm/sửa/xóa, CLB/CSVC/Kinh phí, soạn văn bản)
     if (geminiKey) {
-      var aiHandled = handleGeminiAISecretary(rawText, data, token, chatId, geminiKey, null);
+      debugLog.stage = 'calling_gemini';
+      var aiHandled = handleGeminiAISecretary(rawText, data, token, chatId, geminiKey, null, debugLog);
       if (aiHandled) {
+        debugLog.stage = 'gemini_success';
+        saveWebhookDebugLog(debugLog);
         return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
       }
-      sendTelegramMessage(token, chatId, '⚠️ Hiện tại kết nối tới Gemini API đang bận hoặc Key chưa đúng hạn mức. Sếp gõ <code>menu</code> để dùng lệnh nhanh hoặc kiểm tra lại Gemini API Key trên Web giúp em nhé!');
+      debugLog.stage = 'gemini_failed';
+      saveWebhookDebugLog(debugLog);
+      sendTelegramMessage(token, chatId, '⚠️ Kết nối tới Gemini AI chưa thành công (' + (debugLog.geminiError || 'Kiểm tra lại Gemini API Key / hạn mức') + '). Sếp gõ <code>menu</code> để dùng các lệnh nhanh nhé!');
       return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
     }
 
@@ -1018,6 +1079,9 @@ function handleTelegramWebhook(update) {
     return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
 
   } catch (err) {
+    debugLog.stage = 'exception';
+    debugLog.error = err.toString();
+    saveWebhookDebugLog(debugLog);
     Logger.log('Error handleTelegramWebhook: ' + err.toString());
     return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
   }
@@ -1312,7 +1376,7 @@ function buildDraftDocumentWordBlob(docTitle, docBodyHtml, recipient) {
  * Tích hợp Gemini AI Thư ký riêng Toàn Diện (Text + Ảnh công văn + Voice Audio + PDF)
  * Quản lý Giải đấu, CLB, Lịch tập, CSVC, Kinh phí, Rà soát, Soạn văn bản, Hỏi đáp
  */
-function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, mediaData) {
+function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, mediaData, debugLog) {
   try {
     var actsSummary = (data.activities || []).slice(0, 50).map(function(a) {
       return a.code + ' | ' + a.title + ' | Ngày: ' + a.date + ' | Môn: ' + (a.sport || '') + ' | Cấp: ' + (a.category || '') + ' | VĐV: ' + (a.participants || 0) + ' | HC: ' + (a.goldMedals || 0) + 'V/' + (a.silverMedals || 0) + 'B/' + (a.bronzeMedals || 0) + 'Đ | KP: ' + (a.budgetTotal || 0);
@@ -1436,6 +1500,7 @@ function handleGeminiAISecretary(userText, data, botToken, chatId, geminiKey, me
     }
 
     if (!resp || resp.getResponseCode() !== 200) {
+      if (debugLog) debugLog.geminiError = lastErrMsg || 'No working model';
       Logger.log('Gemini failed: ' + lastErrMsg);
       return false;
     }
