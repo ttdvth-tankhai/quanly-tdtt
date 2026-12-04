@@ -10,7 +10,7 @@ import { state, lsSet } from '../state.js';
 import { showToast } from './toast.js';
 
 let autoLockTimer = null;
-const INACTIVITY_TIMEOUT = 15 * 60 * 1000; // 15 phút không thao tác -> tự động khóa
+const INACTIVITY_TIMEOUT = 5 * 60 * 1000; // 15 phút không thao tác -> tự động khóa
 
 export function resetInactivityTimer() {
   if (autoLockTimer) clearTimeout(autoLockTimer);

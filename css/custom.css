@@ -36,8 +36,8 @@
   --theme-ambient-2: rgba(16, 185, 129, 0.06);
 }
 
-/* KHÓA CHẶT BẢN 4 (TITANIUM) - CÁC THEME KHÁC TỰ ĐỘNG ĐỒNG BỘ THEO BẢN 4 */
-.theme-titanium, .theme-sapphire, .theme-crimson, .theme-carbon, .theme-emerald {
+/* KHÓA CHẶT CẤU TRÚC THEME - CÁC THEME RIÊNG BIỆT ĐƯỢC TÁCH ĐỘC LẬP */
+.theme-titanium {
   --theme-btn-start: #047857;
   --theme-btn-end: #064e3b;
   --theme-btn-glow: rgba(4, 120, 87, 0.4);
@@ -52,7 +52,7 @@
   --theme-ambient-1: rgba(4, 120, 87, 0.10);
   --theme-ambient-2: rgba(16, 185, 129, 0.06);
 }
-}
+
 
 .dark {
   --color-brand-primary: #10b981;
@@ -60,13 +60,21 @@
   --color-brand-light: rgba(16, 185, 129, 0.1);
   --color-accent-gold: #f59e0b;
   
-  --color-text-primary: #f8fafc;
-  --color-text-secondary: #e2e8f0;
+  --color-text-primary: #f1f5f9;
+  --color-text-secondary: #cbd5e1;
   --color-text-muted: #94a3b8;
   
   --color-bg-base: #090d16;
   --color-surface-card: #0f172a;
-  --color-border: #334155;
+  --color-border: #475569;
+}
+
+/* Responsive cho Day-Night Switch (#447) */
+@media (max-width: 400px) {
+  .u447-wrapper {
+    transform: scale(0.85);
+    transform-origin: right center;
+  }
 }
 
 /* Tối ưu công thái học font chữ hiển thị chuẩn sắc nét */
